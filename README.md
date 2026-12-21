@@ -7,7 +7,9 @@ Use F1 for shortcuts.
 * Mostly for config file & readme
 * Normally ONE file at a time (uncluttered & fit for xdg-open)
 * This is why it is written in C
-* Open… (Ctrl+O) and dashboard favourites or recents open in a new window.
+* Opening a file from the command line, Open… (Ctrl+O) or the dashboard
+  brings its existing window and column to the front, keeping unsaved edits.
+  Other files open in a new window.
   Ctrl+click or right-click a favourite or recent file to open it in this window.
   Opened cards return to the existing document, including unsaved edits.
 * Column based "tab system" so you can diff / merge / whatever
@@ -17,14 +19,17 @@ Use F1 for shortcuts.
 * Drag a column title into another Coconut window to move the live document,
   including its undo history. Use Ctrl+Shift+N or Move to New Window from
   the filename menu to detach it. This also works for untitled documents.
+
+
 ## Markdown and Org editing
 
-| Context | Shortcut | Action |
-| --- | --- | --- |
-| Heading | Tab | Fold or unfold the section, including its subheadings |
-| Table | Tab / Shift+Tab | Align cells and move forward or backward |
-| Table | Alt+Left / Right | Swap the current column with its neighbour |
+| Context   | Shortcut         | Action                                                         |
+| --------- | ---------------- | -------------------------------------------------------------- |
+| Heading   | Tab              | Fold or unfold the section, including its subheadings          |
+| Table     | Tab / Shift+Tab  | Align cells and move forward or backward                       |
+| Table     | Alt+Left / Right | Swap the current column with its neighbour                     |
 | List item | Alt+Left / Right | Cycle backward or forward through plain, unchecked and checked |
+
 
 Headings start with `#` in Markdown and `*` in Org. Folding leaves saved
 text intact. Search reveals a folded match.
@@ -34,9 +39,10 @@ cells, skips separator rows and adds a row after the last cell. Markdown
 tables without outer pipes need a separator row. Ctrl+Z undoes a formatting
 or column change in one step.
 
+
 # Build and run
 
-The first prototype uses C, GTK 4.10+ and GtkSourceView 5.4+.
+Uses C, GtkSourceView
 
 ```sh
 nix-shell -p pkg-config gtk4 gtksourceview5

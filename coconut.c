@@ -145,9 +145,36 @@ static void save(Document *doc) {
     else save_as(doc);
 }
 
+static void focus_doc(Document *doc);
+
+static Document *find_open_document(GtkApplication *app, GFile *file) {
+    // GTK lists windows in most-recently-focused order.
+    for (GList *item = gtk_application_get_windows(app); item; item = item->next) {
+        Editor *editor = g_object_get_data(G_OBJECT(item->data), "editor");
+        Document *doc = editor ? lookup(editor, file) : NULL;
+        if (doc) return doc;
+    }
+    return NULL;
+}
+
+static void opened(GtkApplication *app, GFile **files, int count, const char *hint) {
+    Editor *target = NULL;
+    for (int i = 0; i < count; i++) {
+        Document *doc = find_open_document(app, files[i]);
+        if (doc) {
+            focus_doc(doc);
+            gtk_window_present(doc->owner->window);
+        } else {
+            // Group previously unopened files without creating an empty window.
+            if (!target) target = new_editor(app);
+            open_file(target, files[i]);
+            if (i == count - 1 && count > 1) gtk_window_present(target->window);
+        }
+    }
+}
+
 static void open_window(GFile *file) {
-    Editor *target = new_editor(GTK_APPLICATION(g_application_get_default()));
-    open_file(target, file);
+    opened(GTK_APPLICATION(g_application_get_default()), &file, 1, NULL);
 }
 
 static void chosen(GObject *source, GAsyncResult *result, gpointer data) {
@@ -991,11 +1018,6 @@ static Editor *new_editor(GtkApplication *app) {
 
 static void activate(GtkApplication *app) {
     new_editor(app);
-}
-
-static void opened(GtkApplication *app, GFile **files, int count, const char *hint) {
-    Editor *e = new_editor(app);
-    for (int i = 0; i < count; i++) open_file(e, files[i]);
 }
 
 int main(int argc, char **argv) {
