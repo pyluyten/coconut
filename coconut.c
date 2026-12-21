@@ -5,7 +5,7 @@ typedef struct {
     char *etag;
     int width;
     GtkTextBuffer *buffer;
-    GtkWidget *column, *view, *title, *star;
+    GtkWidget *column, *view, *title;
 } Document;
 
 static GtkWindow *window;
@@ -76,15 +76,12 @@ static void identify(Document *doc) {
     gtk_source_buffer_set_language(GTK_SOURCE_BUFFER(doc->buffer),
         path ? gtk_source_language_manager_guess_language(manager, path, NULL) : NULL);
     gtk_widget_set_tooltip_text(doc->title, path);
-    gtk_widget_set_sensitive(doc->star, doc->file != NULL);
-    gtk_button_set_label(GTK_BUTTON(doc->star), favourite(doc) ? "★" : "☆");
     title(doc);
     if (doc->file) remember(doc, "Recent", TRUE);
 }
 
 static void toggle_star(Document *doc) {
-    remember(doc, "Favourites", !favourite(doc));
-    gtk_button_set_label(GTK_BUTTON(doc->star), favourite(doc) ? "★" : "☆");
+    if (doc->file) remember(doc, "Favourites", !favourite(doc));
 }
 
 static Document *lookup(GFile *file) {
@@ -167,12 +164,29 @@ static void configure(Document *doc) {
     gtk_widget_set_size_request(doc->column, fill ? -1 : (doc->width ? doc->width : 600), -1);
 }
 
+// The new column allocation is available on the frame after the resize.
+static gboolean follow_edge(GtkWidget *column, GdkFrameClock *clock, gpointer data) {
+    if (!active || active->column != column) return G_SOURCE_REMOVE;
+    if (gtk_widget_get_width(column) < active->width && !data) {
+        gtk_widget_add_tick_callback(column, follow_edge, GINT_TO_POINTER(1), NULL);
+        return G_SOURCE_REMOVE;
+    }
+    graphene_rect_t bounds;
+    if (gtk_widget_compute_bounds(column, columns, &bounds)) {
+        GtkAdjustment *adj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(scroll));
+        double right = bounds.origin.x + bounds.size.width;
+        gtk_adjustment_clamp_page(adj, right - 1, right);
+    }
+    return G_SOURCE_REMOVE;
+}
+
 static void resize_column(Document *doc, int delta) {
     int width = doc->width;
     if (!width && docs->len == 1) width = gtk_widget_get_width(doc->column);
     doc->width = CLAMP((width ? width : 600) + delta, 360, 3000);
     configure(doc);
     focus_doc(doc);
+    if (delta > 0) gtk_widget_add_tick_callback(doc->column, follow_edge, NULL, NULL);
 }
 
 static void narrow(Document *doc) { resize_column(doc, -80); }
@@ -209,22 +223,91 @@ static void close_doc(Document *doc) {
     gtk_alert_dialog_choose(alert, window, NULL, discard_response, doc);
 }
 
-static void file_response(GObject *source, GAsyncResult *result, gpointer data) {
-    int choice = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source), result, NULL);
-    if (!g_ptr_array_find(docs, data, NULL)) return;
-    if (choice == 1) save(data);
-    if (choice == 2) save_as(data);
-    if (choice == 3) open_with(data);
+typedef struct {
+    const char *label, *shortcut;
+    void (*run)(Document *);
+} FileAction;
+
+static const FileAction actions[] = {
+    {"Save", "Ctrl+S", save},
+    {"Save As…", "Ctrl+Shift+S", save_as},
+    {"Open With…", "Ctrl+Shift+O", open_with},
+    {"☆ Add to favourites", "Ctrl+D", toggle_star},
+    {"− Narrow column", "Ctrl+−", narrow},
+    {"+ Widen column", "Ctrl++", widen},
+    {"Close column", "Ctrl+W", close_doc},
+};
+
+static GtkWidget *action_row(const char *label, const char *shortcut) {
+    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 32);
+    GtkWidget *name = gtk_label_new(label);
+    gtk_widget_set_hexpand(name, TRUE);
+    gtk_label_set_xalign(GTK_LABEL(name), 0);
+    gtk_box_append(GTK_BOX(row), name);
+    GtkWidget *hint = gtk_label_new(shortcut);
+    gtk_widget_add_css_class(hint, "dim-label");
+    gtk_box_append(GTK_BOX(row), hint);
+    return row;
+}
+
+static GtkWidget *panel(const char *name) {
+    GtkWindow *dialog = GTK_WINDOW(gtk_window_new());
+    gtk_window_set_title(dialog, name);
+    gtk_window_set_transient_for(dialog, window);
+    gtk_window_set_modal(dialog, TRUE);
+    gtk_window_set_destroy_with_parent(dialog, TRUE);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    gtk_widget_set_margin_top(box, 16);
+    gtk_widget_set_margin_bottom(box, 16);
+    gtk_widget_set_margin_start(box, 16);
+    gtk_widget_set_margin_end(box, 16);
+    gtk_window_set_child(dialog, box);
+    GtkShortcutController *esc = GTK_SHORTCUT_CONTROLLER(gtk_shortcut_controller_new());
+    gtk_shortcut_controller_add_shortcut(esc, gtk_shortcut_new(
+        gtk_keyval_trigger_new(GDK_KEY_Escape, 0), gtk_named_action_new("window.close")));
+    gtk_widget_add_controller(GTK_WIDGET(dialog), GTK_EVENT_CONTROLLER(esc));
+    return box;
+}
+
+static void shortcuts(void) {
+    GtkWidget *box = panel("Keyboard Shortcuts");
+    gtk_box_append(GTK_BOX(box), action_row("New column", "Ctrl+T / Ctrl+N"));
+    gtk_box_append(GTK_BOX(box), action_row("Open…", "Ctrl+O"));
+    gtk_box_append(GTK_BOX(box), action_row("Switch columns", "Ctrl+PageUp / PageDown"));
+    gtk_box_append(GTK_BOX(box), action_row("Move column", "Ctrl+Shift+PageUp / PageDown"));
+    for (guint i = 0; i < G_N_ELEMENTS(actions); i++)
+        gtk_box_append(GTK_BOX(box), action_row(actions[i].run == toggle_star ?
+            "Toggle favourite" : actions[i].label, actions[i].shortcut));
+    gtk_box_append(GTK_BOX(box), action_row("Keyboard Shortcuts", "F1"));
+    gtk_window_present(GTK_WINDOW(gtk_widget_get_root(box)));
+}
+
+static void run_action(GtkButton *b, gpointer data) {
+    const FileAction *action = data;
+    GtkWindow *dialog = GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(b)));
+    Document *doc = g_object_get_data(G_OBJECT(dialog), "document");
+    gtk_window_destroy(dialog);
+    if (g_ptr_array_find(docs, doc, NULL)) action->run(doc);
 }
 
 static void file_actions(Document *doc) {
     focus_doc(doc);
     g_autofree char *name = name_of(doc);
-    g_autoptr(GtkAlertDialog) alert = gtk_alert_dialog_new("%s", name);
-    const char *choices[] = {"Cancel", "Save", "Save As…", doc->file ? "Open With…" : NULL, NULL};
-    gtk_alert_dialog_set_buttons(alert, choices);
-    gtk_alert_dialog_set_cancel_button(alert, 0);
-    gtk_alert_dialog_choose(alert, window, NULL, file_response, doc);
+    GtkWidget *box = panel(name);
+    GtkWindow *dialog = GTK_WINDOW(gtk_widget_get_root(box));
+    g_object_set_data(G_OBJECT(dialog), "document", doc);
+    for (guint i = 0; i < G_N_ELEMENTS(actions); i++) {
+        const FileAction *a = &actions[i];
+        const char *label = a->run == toggle_star && favourite(doc)
+            ? "★ Remove from favourites" : a->label;
+        GtkWidget *b = gtk_button_new();
+        gtk_button_set_child(GTK_BUTTON(b), action_row(label, a->shortcut));
+        if (!doc->file && (a->run == toggle_star || a->run == open_with))
+            gtk_widget_set_sensitive(b, FALSE);
+        g_signal_connect(b, "clicked", G_CALLBACK(run_action), (gpointer)a);
+        gtk_box_append(GTK_BOX(box), b);
+    }
+    gtk_window_present(dialog);
 }
 
 static GtkWidget *menu(GtkWidget *contents) {
@@ -260,25 +343,14 @@ static void open_file(GFile *file) {
     doc->column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_widget_set_hexpand(doc->column, TRUE);
     gtk_box_append(GTK_BOX(columns), doc->column);
-    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    GtkWidget *bar = gtk_center_box_new();
     gtk_box_append(GTK_BOX(doc->column), bar);
     doc->title = button("", G_CALLBACK(file_actions), doc);
     GtkWidget *label = gtk_label_new(NULL);
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_MIDDLE);
     gtk_button_set_child(GTK_BUTTON(doc->title), label);
-    gtk_box_append(GTK_BOX(bar), doc->title);
-    GtkWidget *space = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_widget_set_hexpand(space, TRUE);
-    gtk_box_append(GTK_BOX(bar), space);
-    GtkWidget *minus = button("−", G_CALLBACK(narrow), doc);
-    GtkWidget *plus = button("+", G_CALLBACK(widen), doc);
-    gtk_widget_set_tooltip_text(minus, "Narrow column (Ctrl+−)");
-    gtk_widget_set_tooltip_text(plus, "Widen column (Ctrl++)");
-    gtk_box_append(GTK_BOX(bar), minus);
-    gtk_box_append(GTK_BOX(bar), plus);
-    doc->star = button("☆", G_CALLBACK(toggle_star), doc);
-    gtk_box_append(GTK_BOX(bar), doc->star);
-    gtk_box_append(GTK_BOX(bar), button("×", G_CALLBACK(close_doc), doc));
+    gtk_center_box_set_center_widget(GTK_CENTER_BOX(bar), doc->title);
+    gtk_center_box_set_end_widget(GTK_CENTER_BOX(bar), button("×", G_CALLBACK(close_doc), doc));
 
     GtkWidget *pane = gtk_scrolled_window_new();
     gtk_widget_set_vexpand(pane, TRUE);
@@ -313,34 +385,65 @@ static GtkWidget *section(GtkWidget *row, const char *label) {
     return box;
 }
 
-static GtkWidget *preview(Document *doc) {
-    GtkTextIter start, end;
-    gtk_text_buffer_get_start_iter(doc->buffer, &start);
-    end = start;
-    gtk_text_iter_forward_chars(&end, 320);
-    g_autofree char *sample = gtk_text_buffer_get_text(doc->buffer, &start, &end, FALSE);
-    g_autofree char *name = name_of(doc);
-    g_autofree char *caption = g_strconcat(gtk_text_buffer_get_modified(doc->buffer) ? "• " : "", name, NULL);
-    GtkWidget *b = button("", G_CALLBACK(focus_doc), doc);
+static void read_preview(GTask *task, gpointer source, gpointer data, GCancellable *cancel) {
+    GFile *file = G_FILE(source);
+    if (g_file_query_file_type(file, G_FILE_QUERY_INFO_NONE, cancel) == G_FILE_TYPE_REGULAR) {
+        g_autoptr(GFileInputStream) stream = g_file_read(file, cancel, NULL);
+        char bytes[768];
+        gssize n = stream ? g_input_stream_read(G_INPUT_STREAM(stream), bytes, sizeof bytes, cancel, NULL) : -1;
+        if (n >= 0 && !memchr(bytes, 0, n)) {
+            g_task_return_pointer(task, n ? g_utf8_make_valid(bytes, n) : g_strdup("Empty document"), g_free);
+            return;
+        }
+    }
+    g_task_return_pointer(task, g_strdup("Preview unavailable"), g_free);
+}
+
+static void preview_ready(GObject *source, GAsyncResult *result, gpointer data) {
+    g_autoptr(GtkLabel) label = data;
+    g_autofree char *text = g_task_propagate_pointer(G_TASK(result), NULL);
+    gtk_label_set_text(label, text);
+}
+
+static GtkWidget *preview(Document *doc, GFile *file) {
+    g_autofree char *sample = NULL;
+    if (doc) {
+        GtkTextIter start, end;
+        gtk_text_buffer_get_start_iter(doc->buffer, &start);
+        end = start;
+        gtk_text_iter_forward_chars(&end, 240);
+        sample = gtk_text_buffer_get_text(doc->buffer, &start, &end, FALSE);
+    }
+    g_autofree char *name = doc ? name_of(doc) : g_file_get_basename(file);
+    gboolean dirty = doc && gtk_text_buffer_get_modified(doc->buffer);
+    g_autofree char *caption = g_strconcat(dirty ? "• " : "", name, NULL);
+    GtkWidget *b = doc ? button("", G_CALLBACK(focus_doc), doc)
+                       : button("", G_CALLBACK(open_file), file);
+    if (file) g_object_set_data_full(G_OBJECT(b), "file", g_object_ref(file), g_object_unref);
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_button_set_child(GTK_BUTTON(b), box);
-    GtkWidget *snippet = gtk_label_new(*sample ? sample : "Empty document");
+    GtkWidget *snippet = gtk_label_new(sample && *sample ? sample : "Empty document");
+    if (!doc) {
+        gtk_label_set_text(GTK_LABEL(snippet), "…");
+        g_autoptr(GTask) task = g_task_new(file, NULL, preview_ready, g_object_ref(snippet));
+        g_task_run_in_thread(task, read_preview);
+    }
     gtk_widget_add_css_class(snippet, "monospace");
     gtk_widget_add_css_class(snippet, "dim-label");
     gtk_label_set_xalign(GTK_LABEL(snippet), 0);
     gtk_label_set_yalign(GTK_LABEL(snippet), 0);
     gtk_label_set_wrap(GTK_LABEL(snippet), TRUE);
     gtk_label_set_wrap_mode(GTK_LABEL(snippet), PANGO_WRAP_WORD_CHAR);
-    gtk_label_set_lines(GTK_LABEL(snippet), 4);
-    gtk_label_set_max_width_chars(GTK_LABEL(snippet), 24);
+    gtk_label_set_lines(GTK_LABEL(snippet), 3);
+    gtk_label_set_max_width_chars(GTK_LABEL(snippet), 19);
     gtk_label_set_ellipsize(GTK_LABEL(snippet), PANGO_ELLIPSIZE_END);
-    gtk_widget_set_size_request(snippet, 180, 80);
+    gtk_widget_set_size_request(snippet, 148, 58);
     gtk_box_append(GTK_BOX(box), snippet);
     GtkWidget *heading = gtk_label_new(caption);
     gtk_label_set_ellipsize(GTK_LABEL(heading), PANGO_ELLIPSIZE_MIDDLE);
     gtk_box_append(GTK_BOX(box), heading);
-    if (doc->file) {
-        g_autofree char *path = g_file_get_parse_name(doc->file);
+    if (file) {
+        g_autofree char *path = g_file_get_parse_name(file);
         gtk_widget_set_tooltip_text(b, path);
     }
     return b;
@@ -356,32 +459,23 @@ static void home(void) {
         gtk_box_append(GTK_BOX(opened), flow);
         for (guint i = 0; i < docs->len; i++) {
             Document *doc = docs->pdata[i];
-            gtk_flow_box_append(GTK_FLOW_BOX(flow), preview(doc));
+            gtk_flow_box_append(GTK_FLOW_BOX(flow), preview(doc, doc->file));
         }
     }
-    GtkWidget *files = section(dashboard, "File");
-    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_halign(row, GTK_ALIGN_CENTER);
-    gtk_box_append(GTK_BOX(files), row);
-    gtk_box_append(GTK_BOX(row), button("New", G_CALLBACK(open_file), NULL));
-    gtk_box_append(GTK_BOX(row), button("Open…", G_CALLBACK(choose_file), NULL));
-
     g_autoptr(GHashTable) seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     const char *keys[] = {"Favourites", "Recent"};
     for (int k = 0; k < 2; k++) {
         GtkWidget *box = section(dashboard, keys[k]);
         g_auto(GStrv) items = g_key_file_get_string_list(state, "Files", keys[k], NULL, NULL);
+        GtkWidget *flow = gtk_flow_box_new();
+        gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(flow), GTK_SELECTION_NONE);
+        gtk_box_append(GTK_BOX(box), flow);
         guint count = 0;
         for (int i = 0; items && items[i]; i++) {
             if (!g_hash_table_add(seen, g_strdup(items[i]))) continue;
             count++;
-            GFile *file = g_file_new_for_uri(items[i]);
-            g_autofree char *name = g_file_get_basename(file);
-            g_autofree char *path = g_file_get_parse_name(file);
-            GtkWidget *b = button(name, G_CALLBACK(open_file), file);
-            g_object_set_data_full(G_OBJECT(b), "file", file, g_object_unref);
-            gtk_widget_set_tooltip_text(b, path);
-            gtk_box_append(GTK_BOX(box), b);
+            g_autoptr(GFile) file = g_file_new_for_uri(items[i]);
+            gtk_flow_box_append(GTK_FLOW_BOX(flow), preview(lookup(file), file));
         }
         if (!count) gtk_box_append(GTK_BOX(box), gtk_label_new("—"));
     }
@@ -406,10 +500,23 @@ static void setting(GtkWidget *box, const char *label, gboolean *value) {
 
 static gboolean keys(GtkEventControllerKey *controller, guint key, guint code,
                      GdkModifierType mods, gpointer data) {
+    if (key == GDK_KEY_F1) {
+        shortcuts();
+        return TRUE;
+    }
     if (!(mods & GDK_CONTROL_MASK) || (mods & GDK_ALT_MASK)) return FALSE;
     gboolean editing = gtk_stack_get_visible_child(stack) == scroll && active;
     switch (gdk_keyval_to_lower(key)) {
-    case GDK_KEY_o: choose_file(); break;
+    case GDK_KEY_o:
+        if (mods & GDK_SHIFT_MASK) {
+            if (!editing || !active->file) return FALSE;
+            open_with(active);
+        } else choose_file();
+        break;
+    case GDK_KEY_d:
+        if (!editing || !active->file) return FALSE;
+        toggle_star(active);
+        break;
     case GDK_KEY_plus:
     case GDK_KEY_equal:
     case GDK_KEY_KP_Add:
@@ -475,6 +582,16 @@ static gboolean close_window(GtkWindow *w, gpointer data) {
     return FALSE;
 }
 
+static void app_action(GtkButton *b, gpointer data) {
+    GtkWidget *popup = gtk_widget_get_ancestor(GTK_WIDGET(b), GTK_TYPE_POPOVER);
+    gtk_popover_popdown(GTK_POPOVER(popup));
+    switch (GPOINTER_TO_INT(data)) {
+    case 0: open_file(NULL); break;
+    case 1: choose_file(); break;
+    case 2: shortcuts(); break;
+    }
+}
+
 static void activate(GtkApplication *app) {
     if (window) return gtk_window_present(window);
     window = GTK_WINDOW(gtk_application_window_new(app));
@@ -485,6 +602,14 @@ static void activate(GtkApplication *app) {
     GtkWidget *back = button("Dashboard", G_CALLBACK(home), NULL);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), back);
     GtkWidget *options = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    const char *labels[] = {"New", "Open…", "Keyboard Shortcuts"};
+    const char *hints[] = {"Ctrl+T", "Ctrl+O", "F1"};
+    for (guint i = 0; i < G_N_ELEMENTS(labels); i++) {
+        GtkWidget *b = gtk_button_new();
+        gtk_button_set_child(GTK_BUTTON(b), action_row(labels[i], hints[i]));
+        g_signal_connect(b, "clicked", G_CALLBACK(app_action), GUINT_TO_POINTER(i));
+        gtk_box_append(GTK_BOX(options), b);
+    }
     setting(options, "Line numbers", &numbers);
     setting(options, "Wrap lines", &wrap);
     GtkWidget *settings = menu(options);

@@ -40,6 +40,14 @@ static void shortcut(guint key, gboolean shift) {
     g_assert_true(keys(NULL, key, 0, GDK_CONTROL_MASK | (shift ? GDK_SHIFT_MASK : 0), NULL));
 }
 
+static void pump_events(int milliseconds) {
+    gint64 end = g_get_monotonic_time() + milliseconds * 1000;
+    while (g_get_monotonic_time() < end) {
+        g_main_context_iteration(NULL, FALSE);
+        g_usleep(1000);
+    }
+}
+
 int main(void) {
     gtk_init();
     gtk_source_init();
@@ -58,19 +66,21 @@ int main(void) {
     Document *first = active;
     open_file(file);
     g_assert_cmpuint(docs->len, ==, 1);
-    toggle_star(first);
+    file_actions(first);
+    respond("☆ Add to favourites");
     g_assert_true(g_key_file_load_from_file(state, state_path, G_KEY_FILE_NONE, NULL));
     g_assert_true(favourite(first));
     home();
     GtkWidget *recent = gtk_widget_get_last_child(dashboard);
     g_assert_true(contains_label(gtk_widget_get_prev_sibling(recent), "sample.md"));
     g_assert_false(contains_label(recent, "sample.md"));
-    toggle_star(first);
+    focus_doc(first);
+    shortcut(GDK_KEY_d, FALSE);
     g_assert_false(favourite(first));
     gtk_text_buffer_insert_at_cursor(first->buffer, "# ", -1);
     home();
     g_assert_true(contains_label(gtk_widget_get_first_child(dashboard), "# été"));
-    g_assert_true(contains_label(gtk_widget_get_last_child(dashboard), "sample.md"));
+    g_assert_true(contains_label(gtk_widget_get_last_child(dashboard), "• sample.md"));
     focus_doc(first);
     save(first);
     g_autofree char *saved = NULL;
@@ -92,6 +102,15 @@ int main(void) {
     shortcut(GDK_KEY_Page_Down, TRUE);
     g_assert_true(active == second && docs->pdata[1] == second);
     g_assert_true(gtk_widget_get_last_child(columns) == second->column);
+    pump_events(200);
+    GtkAdjustment *adj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(scroll));
+    int page = gtk_adjustment_get_page_size(adj);
+    g_assert_cmpint(page, >, 0);
+    resize_column(second, page);
+    pump_events(300);
+    g_assert_cmpfloat(gtk_adjustment_get_value(adj), >, 0);
+    g_assert_cmpfloat_with_epsilon(gtk_adjustment_get_value(adj) + page,
+                                   gtk_adjustment_get_upper(adj), 2);
     shortcut(GDK_KEY_Page_Up, FALSE);
     g_assert_true(active == first);
     gtk_text_buffer_insert_at_cursor(first->buffer, "unsaved", -1);
@@ -107,6 +126,23 @@ int main(void) {
     g_assert_cmpstr(unchanged, ==, saved);
     close_doc(active);
     g_assert_null(active);
+    for (int i = 0; i < 100 && !contains_label(dashboard, "# été"); i++)
+        pump_events(10);
+    g_assert_true(contains_label(dashboard, "# été"));
+    g_assert_false(contains_label(dashboard, "New"));
+    g_assert_true(keys(NULL, GDK_KEY_F1, 0, 0, NULL));
+    GListModel *windows = gtk_window_get_toplevels();
+    gboolean found_help = FALSE;
+    for (guint i = 0; i < g_list_model_get_n_items(windows); i++) {
+        g_autoptr(GtkWindow) help = g_list_model_get_item(windows, i);
+        if (gtk_window_get_transient_for(help) != window) continue;
+        if (!contains_label(GTK_WIDGET(help), "Move column")) continue;
+        g_assert_true(contains_label(GTK_WIDGET(help), "Ctrl+D"));
+        found_help = TRUE;
+        gtk_window_close(help);
+        break;
+    }
+    g_assert_true(found_help);
     gtk_window_destroy(window);
     g_remove(path);
     g_remove(state_path);

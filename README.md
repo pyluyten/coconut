@@ -39,10 +39,12 @@ For desktop integration, run `make install` with `~/.local/bin` on your desktop 
 
 ## Using the prototype
 
+- The application menu offers New, Open and Keyboard Shortcuts from either view. Press F1 for the shortcut list.
 - Ctrl+O opens the native file chooser. GTK selects the portal according to the desktop environment.
 - Ctrl+T or Ctrl+N adds a blank column. Ctrl+PageUp and Ctrl+PageDown cycle through documents.
 - Ctrl+Shift+PageUp and Ctrl+Shift+PageDown move the active column, wrapping at either end.
-- Ctrl++ and Ctrl+- resize the active column. Each column also has − and + buttons.
-- Ctrl+S saves. Ctrl+Shift+S saves a copy and switches to it. Click the filename for file actions.
+- Ctrl++ and Ctrl+- resize the active column. Widening a column scrolls its right edge into view.
+- Ctrl+S saves. Ctrl+Shift+S saves a copy and switches to it. Click the centered filename for file actions and column sizing.
+- Ctrl+D toggles a saved file’s favourite status. Ctrl+Shift+O opens the application chooser.
 - Ctrl+W closes a column and asks before discarding unsaved changes. Closing the window prompts before discarding unsaved changes.
-- Dashboard previews open buffers, including unsaved edits. Favourites appear separately from the other recent files (20 recent files tracked). Settings and paths live in `$XDG_CONFIG_HOME/coconut/settings.ini` (by default `~/.config/coconut/settings.ini`).
+- Dashboard previews open buffers, including unsaved edits, and reads short previews of closed files in the background. Favourites appear separately from the other recent files (20 recent files tracked). Settings and paths live in `$XDG_CONFIG_HOME/coconut/settings.ini` (by default `~/.config/coconut/settings.ini`).
