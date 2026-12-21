@@ -80,6 +80,18 @@ static void title(Document *doc) {
     gtk_label_set_text(GTK_LABEL(gtk_button_get_child(GTK_BUTTON(doc->title))), label);
 }
 
+static void init_languages(void) {
+    gtk_source_init();
+    g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
+    if (!exe) return;
+    g_autofree char *dir = g_path_get_dirname(exe);
+    g_autofree char *local = g_build_filename(dir, "assets", "language-specs", NULL);
+    g_autofree char *installed = g_build_filename(dir, "..", "share", "coconut", "language-specs", NULL);
+    const char *path = g_file_test(local, G_FILE_TEST_IS_DIR) ? local : installed;
+    if (g_file_test(path, G_FILE_TEST_IS_DIR))
+        gtk_source_language_manager_prepend_search_path(gtk_source_language_manager_get_default(), path);
+}
+
 static void identify(Document *doc) {
     g_autofree char *path = doc->file ? g_file_get_parse_name(doc->file) : NULL;
     GtkSourceLanguageManager *manager = gtk_source_language_manager_get_default();
@@ -981,7 +993,7 @@ static void opened(GtkApplication *app, GFile **files, int count, const char *hi
 }
 
 int main(int argc, char **argv) {
-    gtk_source_init();
+    init_languages();
     state = g_key_file_new();
     g_autofree char *dir = g_build_filename(g_get_user_config_dir(), "coconut", NULL);
     g_mkdir_with_parents(dir, 0700);

@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<language id="org" name="Org-mode" version="2.0" _section="Markup">
+  <metadata>
+    <property name="mimetypes">text/x-org;text/org</property>
+    <property name="globs">*.org</property>
+  </metadata>
+
+  <styles>
+    <style id="heading" name="Heading" map-to="def:statement"/>
+    <style id="todo" name="TODO Keyword" map-to="def:keyword"/>
+    <style id="done" name="DONE Keyword" map-to="def:preprocessor"/>
+    <style id="comment" name="Comment" map-to="def:comment"/>
+    <style id="meta" name="Meta Keyword" map-to="def:type"/>
+    <style id="code-block" name="Code Block" map-to="def:string"/>
+    <style id="bold" name="Bold" map-to="def:strong-emphasis"/>
+    <style id="italic" name="Italic" map-to="def:emphasis"/>
+    <style id="list-marker" name="List Marker" map-to="def:preprocessor"/>
+    <style id="task-pending" name="Open Task" map-to="def:identifier"/>
+    <style id="task-done" name="Completed Task" map-to="def:heading"/>
+    <style id="task-partial" name="Partially Completed Task" map-to="def:special-char"/>
+    <style id="table-delimiter" name="Table Delimiter" map-to="def:link-symbol"/>
+    <style id="link" name="Link" map-to="def:underlined"/>
+  </styles>
+
+  <definitions>
+    <context id="comment" style-ref="comment">
+      <start>^\s*#(?!\+)</start>
+      <end>$</end>
+    </context>
+
+    <context id="meta" style-ref="meta">
+      <match>^\s*#\+[A-Z0-9_:-]+</match>
+    </context>
+
+    <context id="code-block" style-ref="code-block" class="code-block">
+      <start>^\s*#\+begin_src\b.*$</start>
+      <end>^\s*#\+end_src\b.*$</end>
+    </context>
+
+    <context id="heading" style-ref="heading">
+      <match>^\*+\s+.*$</match>
+    </context>
+
+    <context id="todo" style-ref="todo">
+      <keyword>TODO</keyword>
+      <keyword>NEXT</keyword>
+      <keyword>WAITING</keyword>
+    </context>
+
+    <context id="done" style-ref="done">
+      <keyword>DONE</keyword>
+      <keyword>CANCELLED</keyword>
+    </context>
+
+    <context id="link" style-ref="link">
+      <match>\[\[.*?\]\]</match>
+    </context>
+
+    <context id="bold" style-ref="bold">
+      <match>(?&lt;!\*)\*[^*\n]+\*(?!\*)</match>
+    </context>
+
+    <context id="italic" style-ref="italic">
+      <match>(?&lt;!/)/[^/\n]+/(?!/)</match>
+    </context>
+
+    <context id="table-separator" style-ref="table-delimiter">
+      <match>^[ \t]*\|[ \t]*[-+:|]*-[-+:| \t]*$</match>
+    </context>
+
+    <context id="table-row" end-at-line-end="true">
+      <start>^[ \t]*(?=\|)</start>
+      <include>
+        <context ref="link"/>
+        <context ref="bold"/>
+        <context ref="italic"/>
+        <context id="table-pipe" style-ref="table-delimiter">
+          <match>\|</match>
+        </context>
+      </include>
+    </context>
+
+    <context id="list-item-prefix">
+      <match>^([ \t]*(?:[-+]|\d+[.)])|[ \t]+\*)(?=[ \t]|$)(?:[ \t]+(?:(\[ \])|(\[[xX]\])|(\[-\]))(?=[ \t]|$))?</match>
+      <include>
+        <context sub-pattern="1" style-ref="list-marker"/>
+        <context sub-pattern="2" style-ref="task-pending"/>
+        <context sub-pattern="3" style-ref="task-done"/>
+        <context sub-pattern="4" style-ref="task-partial"/>
+      </include>
+    </context>
+
+    <context id="org" class="no-spell-check">
+      <include>
+        <context ref="comment"/>
+        <context ref="code-block"/>
+        <context ref="meta"/>
+        <context ref="heading"/>
+        <context ref="table-separator"/>
+        <context ref="table-row"/>
+        <context ref="list-item-prefix"/>
+        <context ref="todo"/>
+        <context ref="done"/>
+        <context ref="link"/>
+        <context ref="bold"/>
+        <context ref="italic"/>
+      </include>
+    </context>
+  </definitions>
+</language>

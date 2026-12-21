@@ -49,9 +49,26 @@ static void pump_events(int milliseconds) {
     }
 }
 
+static void check_language(const char *filename, const char *id, const char *sample) {
+    GtkSourceLanguageManager *manager = gtk_source_language_manager_get_default();
+    GtkSourceLanguage *language = gtk_source_language_manager_guess_language(manager, filename, NULL);
+    g_assert_nonnull(language);
+    g_assert_cmpstr(gtk_source_language_get_id(language), ==, id);
+    g_autoptr(GtkSourceBuffer) buffer = gtk_source_buffer_new_with_language(language);
+    gtk_text_buffer_set_text(GTK_TEXT_BUFFER(buffer), sample, -1);
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(GTK_TEXT_BUFFER(buffer), &start, &end);
+    gtk_source_buffer_ensure_highlight(buffer, &start, &end);
+    g_autoptr(GSList) tags = gtk_text_iter_get_tags(&start);
+    g_assert_nonnull(tags);
+}
+
 int main(void) {
     gtk_init();
-    gtk_source_init();
+    init_languages();
+    check_language("config.kdl", "kdl", "// comment");
+    check_language("notes.org", "org", "* Heading");
+    check_language("sample.c", "c", "// comment");
     g_autofree char *dir = g_dir_make_tmp("coconut-XXXXXX", NULL);
     g_assert_nonnull(dir);
     state_path = g_build_filename(dir, "settings.ini", NULL);

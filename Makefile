@@ -6,6 +6,7 @@ coconut: coconut.c
 	$(CC) $(CFLAGS) $< -o $@ $(GTK)
 
 install: coconut
+	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/coconut/language-specs" assets/language-specs/*.lang
 	install -Dm755 coconut $(DESTDIR)$(PREFIX)/bin/coconut
 	install -Dm644 coconut.desktop $(DESTDIR)$(PREFIX)/share/applications/coconut.desktop
 

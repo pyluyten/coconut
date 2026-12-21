@@ -25,7 +25,7 @@ Use F1 for shortcuts.
 
 # Build and run
 
-The first prototype uses C, GTK 4.10+ and GtkSourceView 5.
+The first prototype uses C, GTK 4.10+ and GtkSourceView 5.4+.
 
 ```sh
 nix-shell -p pkg-config gtk4 gtksourceview5
@@ -37,3 +37,12 @@ make check
 
 For desktop integration, run `make install` with `~/.local/bin` on your desktop session's PATH. This installs a desktop entry without changing your default editor.
 
+## Additional syntax highlighting
+
+Coconut loads GtkSourceView definitions from `assets/language-specs/` next
+to the development binary, or from `share/coconut/language-specs/` under
+the installation prefix. These definitions take priority over the default
+GtkSourceView languages. KDL (`.kdl`) and Org mode (`.org`) are included.
+
+To add a language, put its `.lang` file in `assets/language-specs/` and
+restart Coconut. For an installed copy, run `make install` again first.
