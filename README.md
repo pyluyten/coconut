@@ -6,7 +6,7 @@ Coconut text editor
 * Normally ONE file at a time (uncluttered & fit for xdg-open)
 * Settings in a hamburger menu in the CSD
 * But you may go back to dashboard and open another file & another
-* Ctrl-Tab ones a new ... COLUMN. See editor in column view.png mockup
+* Ctrl+T opens a new column. See editor in column view.png mockup
   This allows to compare / copy paste & so on
   Ctrl+PageUp/Down to navigate between tabs
 
@@ -35,17 +35,14 @@ make
 make check
 ```
 
-The smoke test needs a graphical session. For desktop integration, run
-`make install` with `~/.local/bin` on your desktop session's PATH.
-This installs a desktop entry without changing your default editor.
+For desktop integration, run `make install` with `~/.local/bin` on your desktop session's PATH. This installs a desktop entry without changing your default editor.
 
 ## Using the prototype
 
 - Ctrl+O opens the native file chooser. GTK selects the portal according to the desktop environment.
-- Ctrl+Tab or Ctrl+N adds a blank column. Ctrl+PageUp and Ctrl+PageDown cycle through documents.
+- Ctrl+T or Ctrl+N adds a blank column. Ctrl+PageUp and Ctrl+PageDown cycle through documents.
+- Ctrl+Shift+PageUp and Ctrl+Shift+PageDown move the active column, wrapping at either end.
+- Ctrl++ and Ctrl+- resize the active column. Each column also has − and + buttons.
 - Ctrl+S saves. Ctrl+Shift+S saves a copy and switches to it. Click the filename for file actions.
-- Ctrl+W closes a saved column. Closing the window prompts before discarding unsaved changes.
-- Dashboard shows open documents, starred files and the last 20 files. Settings and paths live in `$XDG_CONFIG_HOME/coconut/settings.ini` (by default `~/.config/coconut/settings.ini`).
-
-Designed for small UTF-8 files. File reads and writes are synchronous.
-List and table shortcuts are planned.
+- Ctrl+W closes a column and asks before discarding unsaved changes. Closing the window prompts before discarding unsaved changes.
+- Dashboard previews open buffers, including unsaved edits. Favourites appear separately from the other recent files (20 recent files tracked). Settings and paths live in `$XDG_CONFIG_HOME/coconut/settings.ini` (by default `~/.config/coconut/settings.ini`).

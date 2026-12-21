@@ -3,6 +3,43 @@
 #undef main
 #include <glib/gstdio.h>
 
+static gboolean contains_label(GtkWidget *widget, const char *text) {
+    if (GTK_IS_LABEL(widget) && g_str_equal(gtk_label_get_text(GTK_LABEL(widget)), text))
+        return TRUE;
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child;
+         child = gtk_widget_get_next_sibling(child))
+        if (contains_label(child, text)) return TRUE;
+    return FALSE;
+}
+
+static GtkWidget *find_button(GtkWidget *widget, const char *label) {
+    if (GTK_IS_BUTTON(widget) && contains_label(widget, label)) return widget;
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child;
+         child = gtk_widget_get_next_sibling(child)) {
+        GtkWidget *found = find_button(child, label);
+        if (found) return found;
+    }
+    return NULL;
+}
+
+static void respond(const char *label) {
+    GListModel *windows = gtk_window_get_toplevels();
+    for (guint i = 0; i < g_list_model_get_n_items(windows); i++) {
+        g_autoptr(GtkWindow) dialog = g_list_model_get_item(windows, i);
+        if (gtk_window_get_transient_for(dialog) != window) continue;
+        GtkWidget *b = find_button(GTK_WIDGET(dialog), label);
+        if (!b) continue;
+        g_signal_emit_by_name(b, "clicked");
+        while (g_main_context_iteration(NULL, FALSE)) {}
+        return;
+    }
+    g_error("Missing dialog action: %s", label);
+}
+
+static void shortcut(guint key, gboolean shift) {
+    g_assert_true(keys(NULL, key, 0, GDK_CONTROL_MASK | (shift ? GDK_SHIFT_MASK : 0), NULL));
+}
+
 int main(void) {
     gtk_init();
     gtk_source_init();
@@ -24,19 +61,50 @@ int main(void) {
     toggle_star(first);
     g_assert_true(g_key_file_load_from_file(state, state_path, G_KEY_FILE_NONE, NULL));
     g_assert_true(favourite(first));
+    home();
+    GtkWidget *recent = gtk_widget_get_last_child(dashboard);
+    g_assert_true(contains_label(gtk_widget_get_prev_sibling(recent), "sample.md"));
+    g_assert_false(contains_label(recent, "sample.md"));
     toggle_star(first);
     g_assert_false(favourite(first));
     gtk_text_buffer_insert_at_cursor(first->buffer, "# ", -1);
+    home();
+    g_assert_true(contains_label(gtk_widget_get_first_child(dashboard), "# été"));
+    g_assert_true(contains_label(gtk_widget_get_last_child(dashboard), "sample.md"));
+    focus_doc(first);
     save(first);
     g_autofree char *saved = NULL;
     g_assert_true(g_file_get_contents(path, &saved, NULL, NULL));
     g_assert_cmpstr(saved, ==, "# été");
     home();
-    keys(NULL, GDK_KEY_Tab, 0, GDK_CONTROL_MASK, NULL);
+    g_assert_false(keys(NULL, GDK_KEY_Tab, 0, GDK_CONTROL_MASK, NULL));
+    shortcut(GDK_KEY_t, FALSE);
     g_assert_cmpuint(docs->len, ==, 2);
-    keys(NULL, GDK_KEY_Page_Up, 0, GDK_CONTROL_MASK, NULL);
+    Document *second = active;
+    shortcut(GDK_KEY_plus, FALSE);
+    g_assert_cmpint(second->width, ==, 680);
+    shortcut(GDK_KEY_minus, FALSE);
+    g_assert_cmpint(second->width, ==, 600);
+    g_assert_cmpint(first->width, ==, 0);
+    shortcut(GDK_KEY_Page_Up, TRUE);
+    g_assert_true(active == second && docs->pdata[0] == second);
+    g_assert_true(gtk_widget_get_first_child(columns) == second->column);
+    shortcut(GDK_KEY_Page_Down, TRUE);
+    g_assert_true(active == second && docs->pdata[1] == second);
+    g_assert_true(gtk_widget_get_last_child(columns) == second->column);
+    shortcut(GDK_KEY_Page_Up, FALSE);
     g_assert_true(active == first);
+    gtk_text_buffer_insert_at_cursor(first->buffer, "unsaved", -1);
     close_doc(first);
+    respond("Cancel");
+    g_assert_cmpuint(docs->len, ==, 2);
+    close_doc(first);
+    respond("Discard");
+    g_assert_cmpuint(docs->len, ==, 1);
+    g_assert_true(active == second);
+    g_autofree char *unchanged = NULL;
+    g_assert_true(g_file_get_contents(path, &unchanged, NULL, NULL));
+    g_assert_cmpstr(unchanged, ==, saved);
     close_doc(active);
     g_assert_null(active);
     gtk_window_destroy(window);
