@@ -63,9 +63,126 @@ static void check_language(const char *filename, const char *id, const char *sam
     g_assert_nonnull(tags);
 }
 
+static void place(GtkTextBuffer *buffer, int line, int offset) {
+    GtkTextIter iter;
+    gtk_text_buffer_get_iter_at_line_offset(buffer, &iter, line, offset);
+    gtk_text_buffer_place_cursor(buffer, &iter);
+}
+
+static void assert_text(GtkTextBuffer *buffer, gboolean hidden, const char *expected) {
+    GtkTextIter start, end;
+    gtk_text_buffer_get_bounds(buffer, &start, &end);
+    g_autofree char *text = gtk_text_buffer_get_text(buffer, &start, &end, hidden);
+    g_assert_cmpstr(text, ==, expected);
+}
+
+static void assert_cursor(GtkTextBuffer *buffer, int line, int offset) {
+    GtkTextIter iter;
+    gtk_text_buffer_get_iter_at_mark(buffer, &iter, gtk_text_buffer_get_insert(buffer));
+    g_assert_cmpint(gtk_text_iter_get_line(&iter), ==, line);
+    g_assert_cmpint(gtk_text_iter_get_line_offset(&iter), ==, offset);
+}
+
+static void check_markup(void) {
+    g_autoptr(GtkTextView) view = GTK_TEXT_VIEW(g_object_ref_sink(gtk_source_view_new()));
+    markup_attach(view);
+    GtkTextBuffer *buffer = gtk_text_view_get_buffer(view);
+    GtkSourceLanguageManager *manager = gtk_source_language_manager_get_default();
+    GtkSourceLanguage *md = gtk_source_language_manager_guess_language(manager, "a.md", NULL);
+    g_assert_nonnull(md);
+    gtk_source_buffer_set_language(GTK_SOURCE_BUFFER(buffer), md);
+    const char *headings = "# One\nbody\n## Two\ninside\n# Three\nend";
+    gtk_text_buffer_set_text(buffer, headings, -1);
+    gtk_text_buffer_set_modified(buffer, FALSE);
+    place(buffer, 2, 2);
+    g_assert_true(markup_key(view, GDK_KEY_Tab, 0));
+    assert_text(buffer, FALSE, "# One\nbody\n## Two\n# Three\nend");
+    place(buffer, 0, 0);
+    g_assert_true(markup_key(view, GDK_KEY_Tab, 0));
+    assert_text(buffer, FALSE, "# One\n# Three\nend");
+    assert_text(buffer, TRUE, headings);
+    g_assert_false(gtk_text_buffer_get_modified(buffer));
+    g_assert_true(markup_key(view, GDK_KEY_Tab, 0));
+    assert_text(buffer, FALSE, "# One\nbody\n## Two\n# Three\nend");
+    GtkTextIter hidden;
+    gtk_text_buffer_get_iter_at_line(buffer, &hidden, 3);
+    markup_reveal(buffer, &hidden);
+    assert_text(buffer, FALSE, headings);
+
+    place(buffer, 0, 0);
+    g_assert_true(markup_key(view, GDK_KEY_Tab, 0));
+    gtk_text_buffer_insert_at_cursor(buffer, "!", -1);
+    assert_text(buffer, FALSE, "!# One\nbody\n## Two\ninside\n# Three\nend");
+
+    gtk_text_buffer_set_text(buffer, "  2. café", -1);
+    g_assert_true(markup_key(view, GDK_KEY_Right, GDK_ALT_MASK));
+    assert_text(buffer, TRUE, "  2. [ ] café");
+    g_assert_true(markup_key(view, GDK_KEY_Right, GDK_ALT_MASK));
+    assert_text(buffer, TRUE, "  2. [x] café");
+    g_assert_true(markup_key(view, GDK_KEY_Right, GDK_ALT_MASK));
+    assert_text(buffer, TRUE, "  2. café");
+    g_assert_true(markup_key(view, GDK_KEY_Left, GDK_ALT_MASK));
+    assert_text(buffer, TRUE, "  2. [x] café");
+    gtk_text_buffer_undo(buffer);
+    assert_text(buffer, TRUE, "  2. café");
+
+    const char *table = "| été | b\n| :--- | ---: |\n| a | x |\nend";
+    gtk_text_buffer_set_text(buffer, table, -1);
+    place(buffer, 0, 2);
+    g_assert_true(markup_key(view, GDK_KEY_Tab, 0));
+    assert_cursor(buffer, 0, 9);
+    g_assert_true(markup_key(view, GDK_KEY_Tab, 0));
+    assert_cursor(buffer, 2, 2);
+    g_assert_true(markup_key(view, GDK_KEY_ISO_Left_Tab, GDK_SHIFT_MASK));
+    assert_cursor(buffer, 0, 9);
+    g_assert_true(markup_key(view, GDK_KEY_Left, GDK_ALT_MASK));
+    assert_text(buffer, TRUE, "| b    | été  |\n| ---: | :--- |\n| x    | a    |\nend");
+    assert_cursor(buffer, 0, 2);
+    gtk_text_buffer_undo(buffer);
+    assert_text(buffer, TRUE, "| été  | b    |\n| :--- | ---: |\n| a    | x    |\nend");
+
+    gtk_text_buffer_set_text(buffer, "```\n| raw | content |\n```", -1);
+    place(buffer, 1, 2);
+    g_assert_false(markup_key(view, GDK_KEY_Tab, 0));
+    gtk_text_buffer_set_text(buffer, "| a\\|b | `x|y` |", -1);
+    g_assert_true(markup_key(view, GDK_KEY_Tab, 0));
+    assert_text(buffer, TRUE, "| a\\|b | `x|y` |\n|      |       |");
+    assert_cursor(buffer, 1, 2);
+
+    gtk_text_buffer_set_text(buffer, "A | B\r\n---|---\r\n1 | 2\r\n", -1);
+    place(buffer, 0, 0);
+    g_assert_true(markup_key(view, GDK_KEY_Tab, 0));
+    assert_text(buffer, TRUE, "| A   | B   |\r\n| --- | --- |\r\n| 1   | 2   |\r\n");
+    gtk_text_buffer_set_text(buffer, "a | b", -1);
+    g_assert_false(markup_key(view, GDK_KEY_Tab, 0));
+    gtk_text_buffer_set_text(buffer, "| foo", -1);
+    g_assert_true(markup_key(view, GDK_KEY_Tab, 0));
+    assert_text(buffer, TRUE, "| foo |     |");
+    assert_cursor(buffer, 0, 8);
+
+    GtkSourceLanguage *org = gtk_source_language_manager_guess_language(manager, "a.org", NULL);
+    gtk_source_buffer_set_language(GTK_SOURCE_BUFFER(buffer), org);
+    gtk_text_buffer_set_text(buffer, "* One\n- task\n* Two", -1);
+    place(buffer, 0, 1);
+    g_assert_false(markup_key(view, GDK_KEY_Left, GDK_ALT_MASK));
+    g_assert_true(markup_key(view, GDK_KEY_Tab, 0));
+    assert_text(buffer, FALSE, "* One\n* Two");
+    g_assert_true(markup_key(view, GDK_KEY_Tab, 0));
+    place(buffer, 1, 3);
+    g_assert_true(markup_key(view, GDK_KEY_Left, GDK_ALT_MASK));
+    assert_text(buffer, TRUE, "* One\n- [X] task\n* Two");
+    gtk_text_buffer_set_text(buffer, "| A | B |\n|---+---|\n| x |", -1);
+    place(buffer, 0, 2);
+    g_assert_true(markup_key(view, GDK_KEY_Right, GDK_ALT_MASK));
+    assert_text(buffer, TRUE, "| B   | A   |\n|-----+-----|\n|     | x   |");
+    gtk_source_buffer_set_language(GTK_SOURCE_BUFFER(buffer), NULL);
+    g_assert_false(markup_key(view, GDK_KEY_Tab, 0));
+}
+
 int main(void) {
     gtk_init();
     init_languages();
+    check_markup();
     check_language("config.kdl", "kdl", "// comment");
     check_language("notes.org", "org", "* Heading");
     check_language("sample.c", "c", "// comment");

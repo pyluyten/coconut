@@ -17,11 +17,22 @@ Use F1 for shortcuts.
 * Drag a column title into another Coconut window to move the live document,
   including its undo history. Use Ctrl+Shift+N or Move to New Window from
   the filename menu to detach it. This also works for untitled documents.
-* Edition
-  coconut will have few "config/readme friendly" features like org-mode shortcuts
-  - list navigation, switch between checkbox/not, 
-  - table recognition & auto completion
+## Markdown and Org editing
 
+| Context | Shortcut | Action |
+| --- | --- | --- |
+| Heading | Tab | Fold or unfold the section, including its subheadings |
+| Table | Tab / Shift+Tab | Align cells and move forward or backward |
+| Table | Alt+Left / Right | Swap the current column with its neighbour |
+| List item | Alt+Left / Right | Cycle backward or forward through plain, unchecked and checked |
+
+Headings start with `#` in Markdown and `*` in Org. Folding leaves saved
+text intact. Search reveals a folded match.
+
+Start a table with a pipe, for example `| Name | Value`. Tab fills missing
+cells, skips separator rows and adds a row after the last cell. Markdown
+tables without outer pipes need a separator row. Ctrl+Z undoes a formatting
+or column change in one step.
 
 # Build and run
 

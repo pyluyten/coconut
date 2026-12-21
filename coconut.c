@@ -1,4 +1,4 @@
-#include <gtksourceview/gtksource.h>
+#include "markup.h"
 
 typedef struct Editor Editor;
 typedef struct {
@@ -415,6 +415,10 @@ static void shortcuts(Editor *e) {
         gtk_box_append(GTK_BOX(box), action_row(actions[i].run == toggle_star ?
             "Toggle favourite" : actions[i].label, actions[i].shortcut));
     gtk_box_append(GTK_BOX(box), action_row("Keyboard Shortcuts", "F1"));
+    gtk_box_append(GTK_BOX(box), gtk_label_new("Markdown / Org"));
+    gtk_box_append(GTK_BOX(box), action_row("Fold or unfold heading", "Tab"));
+    gtk_box_append(GTK_BOX(box), action_row("Next / previous cell", "Tab / Shift+Tab"));
+    gtk_box_append(GTK_BOX(box), action_row("Move column or cycle checkbox", "Alt+← / →"));
     gtk_window_present(GTK_WINDOW(gtk_widget_get_root(box)));
 }
 
@@ -530,6 +534,7 @@ static void open_file(Editor *e, GFile *file) {
     gtk_widget_set_vexpand(pane, TRUE);
     gtk_box_append(GTK_BOX(body), pane);
     doc->view = gtk_source_view_new();
+    markup_attach(GTK_TEXT_VIEW(doc->view));
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(pane), doc->view);
     gtk_text_view_set_monospace(GTK_TEXT_VIEW(doc->view), TRUE);
     gtk_source_view_set_auto_indent(GTK_SOURCE_VIEW(doc->view), TRUE);
@@ -753,6 +758,7 @@ static void find_match(Editor *e, gboolean backward, gboolean incremental) {
             : gtk_text_iter_forward_search(&from, needle, flags, &left, &to, NULL);
         if (!found) continue;
         e->active = doc;
+        markup_reveal(doc->buffer, &left);
         gtk_text_buffer_select_range(doc->buffer, &to, &left);
         gtk_text_view_scroll_to_iter(GTK_TEXT_VIEW(doc->view), &left, 0.1, FALSE, 0, 0);
         graphene_rect_t bounds;
