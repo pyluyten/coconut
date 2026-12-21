@@ -26,6 +26,7 @@ struct Editor {
     Document *active;
     GtkWidget *search_bar, *query, *all_columns, *status;
     gboolean numbers, wrap, minimap;
+    GtkDropDown *appearance[3];
 };
 
 static Editor *new_editor(GtkApplication *app);
@@ -288,6 +289,119 @@ static void minimap_pressed(GtkGestureClick *gesture, int count, double x, doubl
     focus_doc(doc);
     gtk_text_buffer_place_cursor(doc->buffer, &at);
     // GtkSourceMap handles scrolling and dragging after the capture phase.
+}
+
+enum { STYLE_MODE, LIGHT_THEME, DARK_THEME };
+static const char *style_keys[] = {"Style", "Light theme", "Dark theme"};
+static const char *style_defaults[] = {"Auto", "classic", "classic-dark"};
+
+static gboolean desktop_dark(void) {
+    GtkSettings *settings = gtk_settings_get_default();
+#if GTK_CHECK_VERSION(4, 20, 0)
+    GtkInterfaceColorScheme scheme;
+    g_object_get(settings, "gtk-interface-color-scheme", &scheme, NULL);
+    if (scheme == GTK_INTERFACE_COLOR_SCHEME_DARK) return TRUE;
+    if (scheme == GTK_INTERFACE_COLOR_SCHEME_LIGHT) return FALSE;
+#endif
+    gboolean dark;
+    g_autofree char *theme = NULL;
+    g_object_get(settings, "gtk-application-prefer-dark-theme", &dark, "gtk-theme-name", &theme, NULL);
+    g_autofree char *lower = g_ascii_strdown(theme ? theme : "", -1);
+    return dark || strstr(lower, "dark") != NULL;
+}
+
+static const char *choice_id(GtkDropDown *choice, guint index) {
+    GtkStringList *ids = g_object_get_data(G_OBJECT(choice), "ids");
+    return gtk_string_list_get_string(ids, index);
+}
+
+static GtkSourceStyleScheme *editor_scheme(Editor *e) {
+    GtkDropDown *style = e->appearance[STYLE_MODE];
+    const char *mode = choice_id(style, gtk_drop_down_get_selected(style));
+    gboolean dark = g_str_equal(mode, "Dark") || (g_str_equal(mode, "Auto") && desktop_dark());
+    GtkDropDown *choice = e->appearance[dark ? DARK_THEME : LIGHT_THEME];
+    const char *id = choice_id(choice, gtk_drop_down_get_selected(choice));
+    return gtk_source_style_scheme_manager_get_scheme(gtk_source_style_scheme_manager_get_default(), id);
+}
+
+static void refresh_colors(Editor *e) {
+    GtkSourceStyleScheme *scheme = editor_scheme(e);
+    for (guint i = 0; i < e->docs->len; i++) {
+        Document *doc = e->docs->pdata[i];
+        gtk_source_buffer_set_style_scheme(GTK_SOURCE_BUFFER(doc->buffer), scheme);
+    }
+}
+
+static void desktop_changed(GtkSettings *settings, GParamSpec *pspec, GtkWindow *window) {
+    refresh_colors(g_object_get_data(G_OBJECT(window), "editor"));
+}
+
+static void appearance_changed(GtkDropDown *choice, GParamSpec *pspec, Editor *e) {
+    guint index = gtk_drop_down_get_selected(choice);
+    guint field = GPOINTER_TO_UINT(g_object_get_data(G_OBJECT(choice), "field"));
+    if (index == GTK_INVALID_LIST_POSITION) return;
+    const char *id = choice_id(choice, index);
+    g_autofree char *old = g_key_file_get_string(state, "Editor", style_keys[field], NULL);
+    if (g_strcmp0(old, id) == 0) return;
+    g_key_file_set_string(state, "Editor", style_keys[field], id);
+    persist(e);
+
+    GtkApplication *app = gtk_window_get_application(e->window);
+    for (GList *item = gtk_application_get_windows(app); item; item = item->next) {
+        Editor *other = g_object_get_data(G_OBJECT(item->data), "editor");
+        if (!other) continue;
+        gtk_drop_down_set_selected(other->appearance[field], index);
+        refresh_colors(other);
+    }
+}
+
+static void appearance_options(Editor *e, GtkWidget *box) {
+    GtkSourceStyleSchemeManager *manager = gtk_source_style_scheme_manager_get_default();
+    const char *const *schemes = gtk_source_style_scheme_manager_get_scheme_ids(manager);
+    const char *modes[] = {"Auto", "Light", "Dark", NULL};
+    gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    for (guint field = 0; field < G_N_ELEMENTS(style_keys); field++) {
+        GtkStringList *ids = gtk_string_list_new(NULL);
+        GtkStringList *names = gtk_string_list_new(NULL);
+        const char *const *items = field == STYLE_MODE ? modes : schemes;
+        const char *variant = field == DARK_THEME ? "dark" : "light";
+        g_autofree char *saved = g_key_file_get_string(state, "Editor", style_keys[field], NULL);
+        guint selected = GTK_INVALID_LIST_POSITION, fallback = 0;
+        for (guint i = 0; items[i]; i++) {
+            const char *name = items[i];
+            if (field != STYLE_MODE) {
+                GtkSourceStyleScheme *scheme = gtk_source_style_scheme_manager_get_scheme(manager, items[i]);
+                if (!scheme) continue;
+                const char *kind = gtk_source_style_scheme_get_metadata(scheme, "variant");
+                if (kind && !g_str_equal(kind, variant)) continue;
+                name = gtk_source_style_scheme_get_name(scheme);
+            }
+            guint index = g_list_model_get_n_items(G_LIST_MODEL(ids));
+            if (g_strcmp0(items[i], saved) == 0) selected = index;
+            if (g_str_equal(items[i], style_defaults[field])) fallback = index;
+            gtk_string_list_append(ids, items[i]);
+            gtk_string_list_append(names, name);
+        }
+        GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+        GtkWidget *label = gtk_label_new(style_keys[field]);
+        gtk_label_set_xalign(GTK_LABEL(label), 0);
+        gtk_widget_set_hexpand(label, TRUE);
+        GtkWidget *choice = gtk_drop_down_new(G_LIST_MODEL(names), NULL);
+        e->appearance[field] = GTK_DROP_DOWN(choice);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(choice), GTK_ACCESSIBLE_PROPERTY_LABEL, style_keys[field], -1);
+        g_object_set_data_full(G_OBJECT(choice), "ids", ids, g_object_unref);
+        g_object_set_data(G_OBJECT(choice), "field", GUINT_TO_POINTER(field));
+        gtk_drop_down_set_selected(GTK_DROP_DOWN(choice), selected == GTK_INVALID_LIST_POSITION ? fallback : selected);
+        g_signal_connect(choice, "notify::selected", G_CALLBACK(appearance_changed), e);
+        gtk_box_append(GTK_BOX(row), label);
+        gtk_box_append(GTK_BOX(row), choice);
+        gtk_box_append(GTK_BOX(box), row);
+    }
+    GtkSettings *settings = gtk_settings_get_default();
+    const char *signals[] = {"notify::gtk-interface-color-scheme", "notify::gtk-theme-name",
+                             "notify::gtk-application-prefer-dark-theme"};
+    for (guint i = 0; i < G_N_ELEMENTS(signals); i++)
+        g_signal_connect_object(settings, signals[i], G_CALLBACK(desktop_changed), e->window, 0);
 }
 
 static void configure(Document *doc) {
@@ -651,6 +765,7 @@ static void open_file(Editor *e, GFile *file) {
     gtk_text_view_set_monospace(GTK_TEXT_VIEW(doc->view), TRUE);
     gtk_source_view_set_auto_indent(GTK_SOURCE_VIEW(doc->view), TRUE);
     doc->buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(doc->view));
+    gtk_source_buffer_set_style_scheme(GTK_SOURCE_BUFFER(doc->buffer), editor_scheme(e));
     gtk_source_buffer_set_implicit_trailing_newline(GTK_SOURCE_BUFFER(doc->buffer), FALSE);
     gtk_text_buffer_set_text(doc->buffer, text ? text : "", length);
     GtkTextIter start;
@@ -1142,6 +1257,7 @@ static Editor *new_editor(GtkApplication *app) {
     setting(e, options, "Line numbers", &e->numbers);
     setting(e, options, "Wrap lines", &e->wrap);
     setting(e, options, "Minimap", &e->minimap);
+    appearance_options(e, options);
     GtkWidget *settings = menu(options);
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(settings), "open-menu-symbolic");
     gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), settings);

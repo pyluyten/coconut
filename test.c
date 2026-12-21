@@ -239,6 +239,49 @@ static void check_multiple(Editor *editor) {
     close_doc(doc);
 }
 
+static void select_style(Editor *editor, guint field, const char *id) {
+    GtkDropDown *choice = editor->appearance[field];
+    guint count = g_list_model_get_n_items(gtk_drop_down_get_model(choice));
+    for (guint i = 0; i < count; i++) {
+        if (g_str_equal(choice_id(choice, i), id)) {
+            gtk_drop_down_set_selected(choice, i);
+            return;
+        }
+    }
+    g_error("Missing style %s", id);
+}
+
+static void assert_style(Document *doc, const char *id) {
+    GtkSourceStyleScheme *scheme = gtk_source_buffer_get_style_scheme(GTK_SOURCE_BUFFER(doc->buffer));
+    g_assert_cmpstr(gtk_source_style_scheme_get_id(scheme), ==, id);
+}
+
+static void check_appearance(GtkApplication *app, Document *first, Document *second) {
+    select_style(e, STYLE_MODE, "Light");
+    select_style(e, LIGHT_THEME, "solarized-light");
+    select_style(e, DARK_THEME, "oblivion");
+    assert_style(first, "solarized-light");
+    assert_style(second, "solarized-light");
+    g_assert_true(g_key_file_load_from_file(state, state_path, G_KEY_FILE_NONE, NULL));
+    Editor *other = new_editor(app);
+    open_file(other, NULL);
+    assert_style(other->active, "solarized-light");
+    select_style(other, STYLE_MODE, "Dark");
+    assert_style(first, "oblivion");
+    assert_style(second, "oblivion");
+    assert_style(other->active, "oblivion");
+    select_style(e, STYLE_MODE, "Auto");
+#if GTK_CHECK_VERSION(4, 20, 0)
+    GtkSettings *settings = gtk_settings_get_default();
+    g_object_set(settings, "gtk-interface-color-scheme", GTK_INTERFACE_COLOR_SCHEME_LIGHT, NULL);
+    assert_style(other->active, "solarized-light");
+    g_object_set(settings, "gtk-interface-color-scheme", GTK_INTERFACE_COLOR_SCHEME_DARK, NULL);
+    assert_style(second, "oblivion");
+    gtk_settings_reset_property(settings, "gtk-interface-color-scheme");
+#endif
+    gtk_window_destroy(other->window);
+}
+
 int main(void) {
     gtk_init();
     init_languages();
@@ -306,6 +349,7 @@ int main(void) {
     shortcut(GDK_KEY_t, FALSE);
     g_assert_cmpuint(e->docs->len, ==, 2);
     Document *second = e->active;
+    check_appearance(app, first, second);
     g_assert_true(gtk_source_map_get_view(GTK_SOURCE_MAP(first->minimap)) == GTK_SOURCE_VIEW(first->view));
     g_assert_true(gtk_source_map_get_view(GTK_SOURCE_MAP(second->minimap)) == GTK_SOURCE_VIEW(second->view));
     g_autoptr(GtkWidget) options = g_object_ref_sink(gtk_box_new(GTK_ORIENTATION_VERTICAL, 0));
