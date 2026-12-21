@@ -15,6 +15,7 @@ Use F1 for shortcuts.
   Opened cards return to the existing document, including unsaved edits.
 * Column based "tab system" so you can diff / merge / whatever
   If you want traditional distinct windows it obviously works too.
+* Ctrl+W closes the current column. Closing the last column closes its window.
 * Drag a dashboard card to another application or Coconut window to open
   the saved file. Unsaved changes stay in the original document.
 * Drag a column title into another Coconut window to move the live document,

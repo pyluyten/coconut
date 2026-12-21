@@ -360,8 +360,9 @@ int main(void) {
     g_assert_cmpuint(g_list_length(gtk_application_get_windows(app)), ==, 2);
     g_assert_cmpuint(other->docs->len, ==, 2);
     gtk_window_destroy(other->window);
-    close_doc(e->active);
-    g_assert_null(e->active);
+    shortcut(GDK_KEY_w, FALSE);
+    g_assert_null(gtk_application_get_windows(app));
+    e = new_editor(app);
     for (int i = 0; i < 100 && !contains_label(e->dashboard, "# été"); i++)
         pump_events(10);
     g_assert_true(contains_label(e->dashboard, "# été"));
@@ -391,9 +392,18 @@ int main(void) {
     g_assert_nonnull(separate);
     g_assert_true(separate->owner != e);
     g_assert_cmpuint(e->docs->len, ==, 1);
-    gtk_window_destroy(separate->owner->window);
+    close_doc(separate);
+    g_assert_cmpuint(g_list_length(gtk_application_get_windows(app)), ==, 1);
+    g_assert_true(gtk_application_get_windows(app)->data == e->window);
     g_remove(path2);
-    gtk_window_destroy(e->window);
+    focus_doc(e->active);
+    gtk_text_buffer_insert_at_cursor(e->active->buffer, "draft", -1);
+    shortcut(GDK_KEY_w, FALSE);
+    respond("Cancel");
+    g_assert_true(gtk_text_buffer_get_modified(e->active->buffer));
+    shortcut(GDK_KEY_w, FALSE);
+    respond("Discard");
+    g_assert_null(gtk_application_get_windows(app));
     g_remove(path);
     g_remove(state_path);
     g_rmdir(dir);

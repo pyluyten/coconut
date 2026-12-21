@@ -313,6 +313,11 @@ static void unlink_doc(Document *doc) {
 }
 
 static void remove_doc(Document *doc) {
+    // Destroying the window also releases its last document via free_editor.
+    if (doc->owner->docs->len == 1) {
+        gtk_window_destroy(doc->owner->window);
+        return;
+    }
     unlink_doc(doc);
     free_doc(doc);
 }
