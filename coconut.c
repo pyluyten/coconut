@@ -163,8 +163,8 @@ static Document *find_open_document(GtkApplication *app, GFile *file) {
     return NULL;
 }
 
-static void opened(GtkApplication *app, GFile **files, int count, const char *hint) {
-    Editor *target = NULL;
+static void open_default(GtkApplication *app, Editor *origin, GFile **files, int count) {
+    Editor *target = origin && !origin->docs->len ? origin : NULL;
     for (int i = 0; i < count; i++) {
         Document *doc = find_open_document(app, files[i]);
         if (doc) {
@@ -174,13 +174,19 @@ static void opened(GtkApplication *app, GFile **files, int count, const char *hi
             // Group previously unopened files without creating an empty window.
             if (!target) target = new_editor(app);
             open_file(target, files[i]);
-            if (i == count - 1 && count > 1) gtk_window_present(target->window);
+            if (i == count - 1) gtk_window_present(target->window);
         }
     }
 }
 
-static void open_window(GFile *file) {
-    opened(GTK_APPLICATION(g_application_get_default()), &file, 1, NULL);
+static void opened(GtkApplication *app, GFile **files, int count, const char *hint) {
+    GtkWindow *window = gtk_application_get_active_window(app);
+    Editor *origin = window ? g_object_get_data(G_OBJECT(window), "editor") : NULL;
+    open_default(app, origin, files, count);
+}
+
+static void open_from_editor(Editor *e, GFile *file) {
+    open_default(gtk_window_get_application(e->window), e, &file, 1);
 }
 
 static void chosen(GObject *source, GAsyncResult *result, gpointer data) {
@@ -192,7 +198,7 @@ static void chosen(GObject *source, GAsyncResult *result, gpointer data) {
                                 : gtk_file_dialog_open_finish(dialog, result, &error);
     if (file) {
         if (data) write_file(data, file);
-        else open_window(file);
+        else open_from_editor(e, file);
     } else if (!g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED))
         error_message(e, error->message);
 }
@@ -652,8 +658,13 @@ static void card_released(GtkGestureClick *click, int count, double x, double y,
         open_file(e, file);
 }
 
+static void card_clicked(GtkButton *card, GFile *file) {
+    open_from_editor(g_object_get_data(G_OBJECT(card), "editor"), file);
+}
+
 static GtkWidget *file_card(Editor *e, GFile *file) {
-    GtkWidget *b = button("", G_CALLBACK(open_window), file);
+    GtkWidget *b = gtk_button_new();
+    g_signal_connect(b, "clicked", G_CALLBACK(card_clicked), file);
     g_object_set_data(G_OBJECT(b), "editor", e);
     GtkGesture *click = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);

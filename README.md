@@ -9,7 +9,8 @@ Use F1 for shortcuts.
 * This is why it is written in C
 * Opening a file from the command line, Open… (Ctrl+O) or the dashboard
   brings its existing window and column to the front, keeping unsaved edits.
-  Other files open in a new window.
+  New files open in the current window if it has no documents, or in a new
+  window otherwise. Returning to the dashboard keeps existing documents open.
   Ctrl+click or right-click a favourite or recent file to open it in this window.
   Opened cards return to the existing document, including unsaved edits.
 * Column based "tab system" so you can diff / merge / whatever

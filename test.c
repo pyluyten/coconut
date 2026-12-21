@@ -201,7 +201,10 @@ int main(void) {
     g_autofree char *path = g_build_filename(dir, "sample.md", NULL);
     g_autoptr(GFile) file = g_file_new_for_path(path);
     g_assert_true(g_file_set_contents(path, "été", -1, NULL));
-    open_file(e, file);
+    g_autoptr(GtkWidget) first_card = g_object_ref_sink(file_card(e, file));
+    g_signal_emit_by_name(first_card, "clicked");
+    g_assert_cmpuint(g_list_length(gtk_application_get_windows(app)), ==, 1);
+    g_assert_nonnull(e->active);
     Document *first = e->active;
     open_file(e, file);
     g_assert_cmpuint(e->docs->len, ==, 1);
@@ -345,7 +348,7 @@ int main(void) {
     home(other);
     g_autofree char *uri = g_file_get_uri(file);
     g_autoptr(GFile) same_file = g_file_new_for_uri(uri);
-    open_window(same_file);
+    open_from_editor(e, same_file);
     g_assert_cmpuint(g_list_length(gtk_application_get_windows(app)), ==, 2);
     g_assert_true(other->active == reused);
     g_assert_true(gtk_stack_get_visible_child(other->stack) == other->scroll);
@@ -376,6 +379,20 @@ int main(void) {
         break;
     }
     g_assert_true(found_help);
+    opened(app, &file, 1, NULL);
+    g_assert_true(e->active && e->active == lookup(e, file));
+    g_assert_cmpuint(g_list_length(gtk_application_get_windows(app)), ==, 1);
+    home(e);
+    g_autofree char *path2 = g_build_filename(dir, "second.md", NULL);
+    g_assert_true(g_file_set_contents(path2, "second", -1, NULL));
+    g_autoptr(GFile) file2 = g_file_new_for_path(path2);
+    open_from_editor(e, file2);
+    Document *separate = find_open_document(app, file2);
+    g_assert_nonnull(separate);
+    g_assert_true(separate->owner != e);
+    g_assert_cmpuint(e->docs->len, ==, 1);
+    gtk_window_destroy(separate->owner->window);
+    g_remove(path2);
     gtk_window_destroy(e->window);
     g_remove(path);
     g_remove(state_path);
