@@ -1,4 +1,7 @@
 #include <gtksourceview/gtksource.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 typedef struct {
     GFile *file;
@@ -33,10 +36,25 @@ static void error_message(const char *message) {
     gtk_alert_dialog_show(alert, window);
 }
 
-static void persist(void) {
+// Each window has its own process. Serialize read-modify-write operations
+// on the shared settings directory, since saving replaces the file itself.
+static int lock_state(void) {
+    g_autofree char *dir = g_path_get_dirname(state_path);
+    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0 || flock(fd, LOCK_EX) < 0) {
+        error_message(g_strerror(errno));
+        if (fd >= 0) close(fd);
+        return -1;
+    }
+    g_key_file_load_from_file(state, state_path, G_KEY_FILE_NONE, NULL);
+    return fd;
+}
+
+static void persist(int fd) {
     g_autoptr(GError) error = NULL;
-    if (!g_key_file_save_to_file(state, state_path, &error))
-        error_message(error->message);
+    gboolean saved = g_key_file_save_to_file(state, state_path, &error);
+    close(fd);
+    if (!saved) error_message(error->message);
 }
 
 static gboolean favourite(Document *doc) {
@@ -46,7 +64,10 @@ static gboolean favourite(Document *doc) {
     return items && g_strv_contains((const char *const *)items, uri);
 }
 
-static void remember(Document *doc, const char *key, gboolean add) {
+static void remember(Document *doc, const char *key) {
+    int fd = lock_state();
+    if (fd < 0) return;
+    gboolean add = g_str_equal(key, "Recent") || !favourite(doc);
     g_autofree char *uri = g_file_get_uri(doc->file);
     g_auto(GStrv) old = g_key_file_get_string_list(state, "Files", key, NULL, NULL);
     g_autoptr(GPtrArray) items = g_ptr_array_new();
@@ -58,7 +79,7 @@ static void remember(Document *doc, const char *key, gboolean add) {
     g_ptr_array_add(items, NULL);
     g_key_file_set_string_list(state, "Files", key,
                                (const char *const *)items->pdata, items->len - 1);
-    persist();
+    persist(fd);
 }
 
 static char *name_of(Document *doc) {
@@ -78,11 +99,11 @@ static void identify(Document *doc) {
         path ? gtk_source_language_manager_guess_language(manager, path, NULL) : NULL);
     gtk_widget_set_tooltip_text(doc->title, path);
     title(doc);
-    if (doc->file) remember(doc, "Recent", TRUE);
+    if (doc->file) remember(doc, "Recent");
 }
 
 static void toggle_star(Document *doc) {
-    if (doc->file) remember(doc, "Favourites", !favourite(doc));
+    if (doc->file) remember(doc, "Favourites");
 }
 
 static Document *lookup(GFile *file) {
@@ -121,6 +142,14 @@ static void save(Document *doc) {
     else save_as(doc);
 }
 
+static void open_window(GFile *file) {
+    g_autofree char *uri = g_file_get_uri(file);
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GSubprocess) child = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error,
+        "/proc/self/exe", "--new-window", uri, NULL);
+    if (!child) error_message(error->message);
+}
+
 static void chosen(GObject *source, GAsyncResult *result, gpointer data) {
     g_autoptr(GError) error = NULL;
     GtkFileDialog *dialog = GTK_FILE_DIALOG(source);
@@ -128,7 +157,7 @@ static void chosen(GObject *source, GAsyncResult *result, gpointer data) {
                                 : gtk_file_dialog_open_finish(dialog, result, &error);
     if (file) {
         if (data) write_file(data, file);
-        else open_file(file);
+        else open_window(file);
     } else if (!g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED))
         error_message(error->message);
 }
@@ -306,6 +335,7 @@ static void run_action(GtkButton *b, gpointer data) {
 }
 
 static void file_actions(Document *doc) {
+    g_key_file_load_from_file(state, state_path, G_KEY_FILE_NONE, NULL);
     focus_doc(doc);
     g_autofree char *name = name_of(doc);
     GtkWidget *box = panel(name);
@@ -465,7 +495,38 @@ static void preview_ready(GObject *source, GAsyncResult *result, gpointer data) 
     set_sample(snippet, text);
 }
 
-static GtkWidget *preview(Document *doc, GFile *file) {
+static gboolean open_here(guint mouse_button, GdkModifierType modifiers) {
+    return mouse_button == GDK_BUTTON_SECONDARY ||
+           (mouse_button == GDK_BUTTON_PRIMARY && (modifiers & GDK_CONTROL_MASK));
+}
+
+static void card_pressed(GtkGestureClick *click, int count, double x, double y, gpointer data) {
+    guint mouse_button = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(click));
+    GdkModifierType mods = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(click));
+    if (open_here(mouse_button, mods))
+        gtk_gesture_set_state(GTK_GESTURE(click), GTK_EVENT_SEQUENCE_CLAIMED);
+}
+
+static void card_released(GtkGestureClick *click, int count, double x, double y, GFile *file) {
+    GdkEventSequence *seq = gtk_gesture_single_get_current_sequence(GTK_GESTURE_SINGLE(click));
+    GtkWidget *card = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(click));
+    if (gtk_gesture_get_sequence_state(GTK_GESTURE(click), seq) == GTK_EVENT_SEQUENCE_CLAIMED &&
+        gtk_widget_contains(card, x, y))
+        open_file(file);
+}
+
+static GtkWidget *file_card(GFile *file) {
+    GtkWidget *b = button("", G_CALLBACK(open_window), file);
+    GtkGesture *click = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_CAPTURE);
+    g_signal_connect(click, "pressed", G_CALLBACK(card_pressed), NULL);
+    g_signal_connect(click, "released", G_CALLBACK(card_released), file);
+    gtk_widget_add_controller(b, GTK_EVENT_CONTROLLER(click));
+    return b;
+}
+
+static GtkWidget *preview(Document *doc, GFile *file, gboolean opened) {
     g_autofree char *sample = NULL;
     if (doc) {
         GtkTextIter start, end;
@@ -477,8 +538,7 @@ static GtkWidget *preview(Document *doc, GFile *file) {
     g_autofree char *name = doc ? name_of(doc) : g_file_get_basename(file);
     gboolean dirty = doc && gtk_text_buffer_get_modified(doc->buffer);
     g_autofree char *caption = g_strconcat(dirty ? "• " : "", name, NULL);
-    GtkWidget *b = doc ? button("", G_CALLBACK(focus_doc), doc)
-                       : button("", G_CALLBACK(open_file), file);
+    GtkWidget *b = opened ? button("", G_CALLBACK(focus_doc), doc) : file_card(file);
     if (file) g_object_set_data_full(G_OBJECT(b), "file", g_object_ref(file), g_object_unref);
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_button_set_child(GTK_BUTTON(b), box);
@@ -508,12 +568,15 @@ static GtkWidget *preview(Document *doc, GFile *file) {
     gtk_box_append(GTK_BOX(box), heading);
     if (file) {
         g_autofree char *path = g_file_get_parse_name(file);
-        gtk_widget_set_tooltip_text(b, path);
+        g_autofree char *tip = opened ? g_strdup(path) :
+            g_strconcat(path, "\nCtrl+click or right-click to open in this window", NULL);
+        gtk_widget_set_tooltip_text(b, tip);
     }
     return b;
 }
 
 static void home(void) {
+    g_key_file_load_from_file(state, state_path, G_KEY_FILE_NONE, NULL);
     gtk_widget_set_visible(search_bar, FALSE);
     while (gtk_widget_get_first_child(dashboard))
         gtk_box_remove(GTK_BOX(dashboard), gtk_widget_get_first_child(dashboard));
@@ -524,7 +587,7 @@ static void home(void) {
         gtk_box_append(GTK_BOX(opened), flow);
         for (guint i = 0; i < docs->len; i++) {
             Document *doc = docs->pdata[i];
-            gtk_flow_box_append(GTK_FLOW_BOX(flow), preview(doc, doc->file));
+            gtk_flow_box_append(GTK_FLOW_BOX(flow), preview(doc, doc->file, TRUE));
         }
     }
     g_autoptr(GHashTable) seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
@@ -540,7 +603,7 @@ static void home(void) {
             if (!g_hash_table_add(seen, g_strdup(items[i]))) continue;
             count++;
             g_autoptr(GFile) file = g_file_new_for_uri(items[i]);
-            gtk_flow_box_append(GTK_FLOW_BOX(flow), preview(lookup(file), file));
+            gtk_flow_box_append(GTK_FLOW_BOX(flow), preview(lookup(file), file, FALSE));
         }
         if (!count) gtk_box_append(GTK_BOX(box), gtk_label_new("—"));
     }
@@ -550,8 +613,10 @@ static void home(void) {
 static void settings_changed(GtkCheckButton *b, gboolean *setting) {
     *setting = gtk_check_button_get_active(b);
     for (guint i = 0; i < docs->len; i++) configure(docs->pdata[i]);
+    int fd = lock_state();
+    if (fd < 0) return;
     g_key_file_set_boolean(state, "Editor", gtk_check_button_get_label(b), *setting);
-    persist();
+    persist(fd);
 }
 
 static void setting(GtkWidget *box, const char *label, gboolean *value) {
@@ -812,7 +877,13 @@ int main(int argc, char **argv) {
     g_mkdir_with_parents(dir, 0700);
     state_path = g_build_filename(dir, "settings.ini", NULL);
     g_key_file_load_from_file(state, state_path, G_KEY_FILE_NONE, NULL);
-    g_autoptr(GtkApplication) app = gtk_application_new("io.github.luyten.Coconut", G_APPLICATION_HANDLES_OPEN);
+    GApplicationFlags flags = G_APPLICATION_HANDLES_OPEN;
+    if (argc > 1 && g_str_equal(argv[1], "--new-window")) {
+        flags |= G_APPLICATION_NON_UNIQUE;
+        memmove(argv + 1, argv + 2, (argc - 1) * sizeof(*argv));
+        argc--;
+    }
+    g_autoptr(GtkApplication) app = gtk_application_new("io.github.luyten.Coconut", flags);
     g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
     g_signal_connect(app, "open", G_CALLBACK(opened), NULL);
     return g_application_run(G_APPLICATION(app), argc, argv);

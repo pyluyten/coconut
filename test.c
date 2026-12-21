@@ -59,6 +59,9 @@ int main(void) {
     g_autoptr(GtkApplication) app = gtk_application_new(NULL, G_APPLICATION_NON_UNIQUE);
     g_assert_true(g_application_register(G_APPLICATION(app), NULL, NULL));
     activate(app);
+    g_assert_false(open_here(GDK_BUTTON_PRIMARY, 0));
+    g_assert_true(open_here(GDK_BUTTON_PRIMARY, GDK_CONTROL_MASK));
+    g_assert_true(open_here(GDK_BUTTON_SECONDARY, 0));
     g_autofree char *path = g_build_filename(dir, "sample.md", NULL);
     g_autoptr(GFile) file = g_file_new_for_path(path);
     g_assert_true(g_file_set_contents(path, "été", -1, NULL));
@@ -91,12 +94,12 @@ int main(void) {
     shortcut(GDK_KEY_t, FALSE);
     g_assert_cmpuint(docs->len, ==, 2);
     Document *second = active;
-    GtkWidget *card = g_object_ref_sink(preview(second, NULL));
+    GtkWidget *card = g_object_ref_sink(preview(second, NULL, TRUE));
     int empty_height, multiline_height;
     gtk_widget_measure(card, GTK_ORIENTATION_VERTICAL, -1, NULL, &empty_height, NULL, NULL);
     g_object_unref(card);
     gtk_text_buffer_set_text(second->buffer, "Été\n2\n3\n4\n5\n6\n7\n8\n9\n10\nété", -1);
-    card = g_object_ref_sink(preview(second, NULL));
+    card = g_object_ref_sink(preview(second, NULL, TRUE));
     gtk_widget_measure(card, GTK_ORIENTATION_VERTICAL, -1, NULL, &multiline_height, NULL, NULL);
     g_assert_cmpint(multiline_height, ==, empty_height);
     g_assert_true(contains_label(card, "6"));

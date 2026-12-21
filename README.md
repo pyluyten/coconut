@@ -1,5 +1,5 @@
 
-Coconut text editor
+# Coconut text editor
 
 Use F1 for shortcuts.
 
@@ -7,7 +7,9 @@ Use F1 for shortcuts.
 * Mostly for config file & readme
 * Normally ONE file at a time (uncluttered & fit for xdg-open)
 * This is why it is written in C
-* But you may go back to dashboard and open favourite/recent..
+* Open… (Ctrl+O) and dashboard favourites or recents open in a new window.
+  Ctrl+click or right-click a favourite or recent file to open it in this window.
+  Opened cards return to the existing document, including unsaved edits.
 * Column based "tab system" so you can diff / merge / whatever
   If you want traditional distinct windows it obviously works too.
 * Edition
@@ -15,7 +17,8 @@ Use F1 for shortcuts.
   - list navigation, switch between checkbox/not, 
   - table recognition & auto completion
 
-## Build and run
+
+# Build and run
 
 The first prototype uses C, GTK 4.10+ and GtkSourceView 5.
 
