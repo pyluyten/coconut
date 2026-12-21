@@ -19,7 +19,7 @@ modules:
         for size in 128 256 512; do
           dir="/app/share/icons/hicolor/${size}x${size}/apps"
           mkdir -p "$dir"
-          glycin-thumbnailer -s "$size" -i "file://$PWD/newIcon.png" -o "$dir/io.github.pyluyten.Coconut.png" || exit 1
+          glycin-thumbnailer -s "$size" -i "file://$PWD/assets/coconut.png" -o "$dir/io.github.pyluyten.Coconut.png" || exit 1
         done
       - install -Dm644 packaging/io.github.pyluyten.Coconut.metainfo.xml /app/share/metainfo/io.github.pyluyten.Coconut.metainfo.xml
       - install -Dm644 LICENSE /app/share/licenses/io.github.pyluyten.Coconut/LICENSE
@@ -35,7 +35,8 @@ modules:
       - type: file
         path: coconut.desktop
       - type: file
-        path: newIcon.png
+        path: assets/coconut.png
+        dest: assets
       - type: file
         path: LICENSE
       - type: dir
