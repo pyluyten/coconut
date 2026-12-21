@@ -1,0 +1,39 @@
+app-id: io.github.pyluyten.Coconut
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: coconut
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+rename-desktop-file: coconut.desktop
+modules:
+  - name: coconut
+    buildsystem: simple
+    build-commands:
+      - make CPPFLAGS=-DCOCONUT_FLATPAK PREFIX=/app install
+      - sed -i 's/^Icon=.*/Icon=io.github.pyluyten.Coconut/' /app/share/applications/coconut.desktop
+      - install -Dm644 packaging/io.github.pyluyten.Coconut.svg /app/share/icons/hicolor/scalable/apps/io.github.pyluyten.Coconut.svg
+      - install -Dm644 packaging/io.github.pyluyten.Coconut.metainfo.xml /app/share/metainfo/io.github.pyluyten.Coconut.metainfo.xml
+      - install -Dm644 LICENSE /app/share/licenses/io.github.pyluyten.Coconut/LICENSE
+    sources:
+      - type: file
+        path: Makefile
+      - type: file
+        path: coconut.c
+      - type: file
+        path: markup.c
+      - type: file
+        path: markup.h
+      - type: file
+        path: coconut.desktop
+      - type: file
+        path: LICENSE
+      - type: dir
+        path: assets/language-specs
+        dest: assets/language-specs
+      - type: dir
+        path: packaging
+        dest: packaging

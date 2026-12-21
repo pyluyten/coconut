@@ -1,5 +1,11 @@
 #include "markup.h"
 
+#ifdef COCONUT_FLATPAK
+#define COCONUT_APP_ID "io.github.pyluyten.Coconut"
+#else
+#define COCONUT_APP_ID "io.github.luyten.Coconut"
+#endif
+
 typedef struct Editor Editor;
 typedef struct {
     Editor *owner;
@@ -1032,7 +1038,7 @@ int main(int argc, char **argv) {
         memmove(argv + 1, argv + 2, (argc - 1) * sizeof(*argv));
         argc--;
     }
-    g_autoptr(GtkApplication) app = gtk_application_new("io.github.luyten.Coconut", flags);
+    g_autoptr(GtkApplication) app = gtk_application_new(COCONUT_APP_ID, flags);
     g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
     g_signal_connect(app, "open", G_CALLBACK(opened), NULL);
     return g_application_run(G_APPLICATION(app), argc, argv);

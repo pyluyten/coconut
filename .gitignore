@@ -7,3 +7,7 @@
 /.direnv/
 /result
 /result-*
+
+# Flatpak
+/.flatpak-builder/
+/dist/

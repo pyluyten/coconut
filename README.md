@@ -40,19 +40,67 @@ tables without outer pipes need a separator row. Ctrl+Z undoes a formatting
 or column change in one step.
 
 
-# Build and run
+## Install the Flatpak
 
-Uses C, GtkSourceView
+Install Flatpak using your distribution's package manager. In the directory
+containing the downloaded bundle, run the following commands. The first
+command sets up Flathub for your user so Flatpak can fetch the GNOME 51
+runtime if needed.
 
 ```sh
-nix-shell -p pkg-config gtk4 gtksourceview5
+flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+flatpak install --user --bundle ./Coconut-x86_64.flatpak
+flatpak run io.github.pyluyten.Coconut
+```
+
+Use a bundle built for your CPU architecture. Coconut also appears in the
+desktop application menu. To open a local file from the terminal, pass it
+through the document portal.
+
+```sh
+flatpak run --file-forwarding io.github.pyluyten.Coconut @@ "$PWD/README.md" @@
+```
+
+The sandbox uses desktop portals for file access. Its settings and recent
+files are stored separately from the native version under
+`~/.var/app/io.github.pyluyten.Coconut/config/coconut/`.
+
+## Build a Flatpak bundle
+
+Install Make, Flatpak, flatpak-builder and AppStream (including
+`appstreamcli compose`). Set up the Flathub remote as above. From the
+repository root, install the build dependencies once and build the bundle.
+
+```sh
+flatpak install --user flathub org.gnome.Platform//51 org.gnome.Sdk//51
+make flatpak
+```
+
+On NixOS with Flatpak enabled, you can run the build with
+`nix-shell -p flatpak-builder appstream --run 'make flatpak'`.
+The result is `dist/Coconut-<architecture>.flatpak`. Only this file needs
+to be copied to another machine with the same architecture.
+To install the local build on this machine, run
+
+```sh
+flatpak install --user --bundle "./dist/Coconut-$(flatpak --default-arch).flatpak"
+```
+
+## Build and run natively
+
+Install a C compiler, Make, pkg-config and the development files for GTK
+4.10+ and GtkSourceView 5.4+. On NixOS, enter a development shell with
+`nix-shell -p pkg-config gtk4 gtksourceview5`. Then run
+
+```sh
 make
 ./coconut
-./coconut README.md AGENTS-LOCAL.md
+./coconut README.md TODO.md
 make check
 ```
 
-For desktop integration, run `make install` with `~/.local/bin` on your desktop session's PATH. This installs a desktop entry without changing your default editor.
+Tests require a graphical session. For desktop integration run
+`make install` and ensure `~/.local/bin` is on your desktop session's PATH.
 
 ## Additional syntax highlighting
 
