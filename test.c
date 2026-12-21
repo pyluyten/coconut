@@ -179,6 +179,66 @@ static void check_markup(void) {
     g_assert_false(markup_key(view, GDK_KEY_Tab, 0));
 }
 
+static void check_multiple(Editor *editor) {
+    open_file(editor, NULL);
+    Document *doc = editor->active;
+    GtkTextBuffer *buffer = doc->buffer;
+    GtkWidget *body = gtk_widget_get_first_child(doc->column);
+    GtkWidget *banner = gtk_widget_get_next_sibling(gtk_widget_get_first_child(body));
+    g_assert_true(contains_label(banner, "MULTIPLE MODE"));
+    g_assert_false(gtk_widget_get_visible(banner));
+    gtk_text_buffer_set_text(buffer, "abc\nx\nété\n", -1);
+    place(buffer, 2, 2);
+    shortcut(GDK_KEY_m, FALSE);
+    g_assert_true(gtk_widget_get_visible(banner));
+    g_assert_true(keys(NULL, GDK_KEY_Up, 0, 0, editor));
+    assert_cursor(buffer, 1, 1);
+    g_assert_true(keys(NULL, GDK_KEY_Up, 0, 0, editor));
+    assert_cursor(buffer, 0, 2);
+    g_assert_false(gtk_text_buffer_get_has_selection(buffer));
+    gtk_text_buffer_insert_interactive_at_cursor(buffer, "ç!", -1, TRUE);
+    assert_text(buffer, TRUE, "abç!c\nxç!\nétç!é\n");
+    g_assert_true(keys(NULL, GDK_KEY_BackSpace, 0, 0, editor));
+    assert_text(buffer, TRUE, "abçc\nxç\nétçé\n");
+    g_assert_true(keys(NULL, GDK_KEY_Delete, 0, 0, editor));
+    assert_text(buffer, TRUE, "abç\nxç\nétç\n");
+    gtk_text_buffer_undo(buffer);
+    assert_text(buffer, TRUE, "abçc\nxç\nétçé\n");
+    g_assert_false(gtk_widget_get_visible(banner));
+    gtk_text_buffer_undo(buffer);
+    gtk_text_buffer_undo(buffer);
+    assert_text(buffer, TRUE, "abc\nx\nété\n");
+    place(buffer, 0, 0);
+    shortcut(GDK_KEY_m, FALSE);
+    g_assert_true(keys(NULL, GDK_KEY_Down, 0, 0, editor));
+    g_assert_true(keys(NULL, GDK_KEY_Down, 0, 0, editor));
+    g_assert_true(keys(NULL, GDK_KEY_Up, 0, 0, editor));
+    g_assert_true(keys(NULL, GDK_KEY_BackSpace, 0, 0, editor));
+    gtk_text_buffer_insert_interactive_at_cursor(buffer, "> ", -1, TRUE);
+    assert_text(buffer, TRUE, "> abc\n> x\nété\n");
+    g_assert_true(keys(NULL, GDK_KEY_Escape, 0, 0, editor));
+    gtk_text_buffer_insert_interactive_at_cursor(buffer, "A", -1, TRUE);
+    assert_text(buffer, TRUE, "> abc\n> Ax\nété\n");
+    shortcut(GDK_KEY_m, FALSE);
+    shortcut(GDK_KEY_m, FALSE);
+    g_assert_false(gtk_widget_get_visible(banner));
+    gtk_text_buffer_set_text(buffer, "# One\nhidden\n# Two", -1);
+    GtkSourceLanguageManager *manager = gtk_source_language_manager_get_default();
+    gtk_source_buffer_set_language(GTK_SOURCE_BUFFER(buffer),
+        gtk_source_language_manager_guess_language(manager, "a.md", NULL));
+    place(buffer, 0, 0);
+    g_assert_true(markup_key(GTK_TEXT_VIEW(doc->view), GDK_KEY_Tab, 0));
+    shortcut(GDK_KEY_m, FALSE);
+    g_assert_true(keys(NULL, GDK_KEY_Down, 0, 0, editor));
+    assert_cursor(buffer, 2, 0);
+    g_assert_true(keys(NULL, GDK_KEY_End, 0, 0, editor));
+    gtk_text_buffer_insert_interactive_at_cursor(buffer, "!", -1, TRUE);
+    assert_text(buffer, TRUE, "# One!\nhidden\n# Two!");
+    shortcut(GDK_KEY_m, FALSE);
+    gtk_text_buffer_set_modified(buffer, FALSE);
+    close_doc(doc);
+}
+
 int main(void) {
     gtk_init();
     init_languages();
@@ -206,6 +266,7 @@ int main(void) {
     g_assert_cmpuint(g_list_length(gtk_application_get_windows(app)), ==, 1);
     g_assert_nonnull(e->active);
     Document *first = e->active;
+    check_multiple(e);
     open_file(e, file);
     g_assert_cmpuint(e->docs->len, ==, 1);
     file_actions(first);

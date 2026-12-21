@@ -1,4 +1,5 @@
 #include "markup.h"
+#include "multiple.h"
 
 #ifdef COCONUT_FLATPAK
 #define COCONUT_APP_ID "io.github.pyluyten.Coconut"
@@ -455,6 +456,7 @@ static void shortcuts(Editor *e) {
     gtk_box_append(GTK_BOX(box), action_row("Dashboard", "Alt+Home"));
     gtk_box_append(GTK_BOX(box), action_row("Select a file", "← ↑ ↓ →"));
     gtk_box_append(GTK_BOX(box), action_row("Open / Open here", "Enter / Ctrl+Enter"));
+    gtk_box_append(GTK_BOX(box), action_row("Multiple cursors", "Ctrl+M · ↑ ↓ · Esc"));
     gtk_box_append(GTK_BOX(box), action_row("New column", "Ctrl+T / Ctrl+N"));
     gtk_box_append(GTK_BOX(box), action_row("Open…", "Ctrl+O"));
     gtk_box_append(GTK_BOX(box), action_row("Find / Next match", "Ctrl+F"));
@@ -582,8 +584,9 @@ static void open_file(Editor *e, GFile *file) {
 
     GtkWidget *pane = gtk_scrolled_window_new();
     gtk_widget_set_vexpand(pane, TRUE);
-    gtk_box_append(GTK_BOX(body), pane);
     doc->view = gtk_source_view_new();
+    multiple_attach(GTK_TEXT_VIEW(doc->view), GTK_BOX(body));
+    gtk_box_append(GTK_BOX(body), pane);
     markup_attach(GTK_TEXT_VIEW(doc->view));
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(pane), doc->view);
     gtk_text_view_set_monospace(GTK_TEXT_VIEW(doc->view), TRUE);
@@ -831,6 +834,7 @@ static void find_match(Editor *e, gboolean backward, gboolean incremental) {
             : gtk_text_iter_forward_search(&from, needle, flags, &left, &to, NULL);
         if (!found) continue;
         e->active = doc;
+        multiple_exit(GTK_TEXT_VIEW(doc->view));
         markup_reveal(doc->buffer, &left);
         gtk_text_buffer_select_range(doc->buffer, &to, &left);
         gtk_text_view_scroll_to_iter(GTK_TEXT_VIEW(doc->view), &left, 0.1, FALSE, 0, 0);
@@ -924,6 +928,8 @@ static gboolean dashboard_key(Editor *e, guint key, GdkModifierType mods) {
 static gboolean keys(GtkEventControllerKey *controller, guint key, guint code,
                      GdkModifierType mods, Editor *e) {
     GdkModifierType shortcuts_mods = mods & gtk_accelerator_get_default_mod_mask();
+    if (e->active && gtk_window_get_focus(e->window) == e->active->view &&
+        multiple_key(GTK_TEXT_VIEW(e->active->view), key, shortcuts_mods)) return TRUE;
     if (key == GDK_KEY_Home && shortcuts_mods == GDK_ALT_MASK) {
         home(e);
         return TRUE;

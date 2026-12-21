@@ -33,6 +33,10 @@ modules:
       - type: file
         path: markup.h
       - type: file
+        path: multiple.c
+      - type: file
+        path: multiple.h
+      - type: file
         path: coconut.desktop
       - type: file
         path: assets/coconut.png

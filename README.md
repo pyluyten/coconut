@@ -14,6 +14,8 @@ Use F1 for shortcuts.
 * Drag a column title into another Coconut window to move the live document,
   including its undo history. Use Ctrl+Shift+N or Move to New Window from
   the filename menu to detach it. This also works for untitled documents.
+* Light Multiple cursor mode (control+m to activate)
+* Org mode like folding + see below editing
 
 
 ## Markdown and Org editing

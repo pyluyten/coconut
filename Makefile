@@ -2,8 +2,8 @@ CFLAGS ?= -O2 -Wall -Wextra -Wno-unused-parameter
 GTK = $(shell pkg-config --cflags --libs gtksourceview-5)
 PREFIX ?= $(HOME)/.local
 
-coconut: coconut.c markup.c markup.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) $< markup.c -o $@ $(GTK)
+coconut: coconut.c markup.c markup.h multiple.c multiple.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< markup.c multiple.c -o $@ $(GTK)
 
 install: coconut
 	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/coconut/language-specs" assets/language-specs/*.lang
@@ -17,7 +17,7 @@ clean:
 
 .PHONY: check
 check:
-	$(CC) $(CPPFLAGS) $(CFLAGS) test.c markup.c -o coconut-test $(GTK)
+	$(CC) $(CPPFLAGS) $(CFLAGS) test.c markup.c multiple.c -o coconut-test $(GTK)
 	G_DEBUG=fatal-criticals ./coconut-test
 	rm -f coconut-test
 
