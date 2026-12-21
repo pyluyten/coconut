@@ -19,7 +19,7 @@ typedef struct {
 struct Editor {
     GtkWindow *window;
     GtkStack *stack;
-    GtkWidget *dashboard, *columns, *scroll;
+    GtkWidget *dashboard, *columns, *scroll, *back;
     GPtrArray *docs;
     Document *active;
     GtkWidget *search_bar, *query, *all_columns, *status;
@@ -237,6 +237,7 @@ static void focus_doc(Document *doc) {
     Editor *e = doc->owner;
     e->active = doc;
     gtk_stack_set_visible_child(e->stack, e->scroll);
+    gtk_widget_set_visible(e->back, TRUE);
     gtk_widget_grab_focus(doc->view);
 }
 
@@ -747,6 +748,7 @@ static void home(Editor *e) {
         if (!count) gtk_box_append(GTK_BOX(box), gtk_label_new("—"));
     }
     gtk_stack_set_visible_child_name(e->stack, "home");
+    gtk_widget_set_visible(e->back, FALSE);
 }
 
 static void settings_changed(GtkCheckButton *b, gboolean *setting) {
@@ -969,8 +971,13 @@ static Editor *new_editor(GtkApplication *app) {
     gtk_window_set_default_size(e->window, 1280, 720);
     GtkWidget *bar = gtk_header_bar_new();
     gtk_window_set_titlebar(e->window, bar);
-    GtkWidget *back = button("Dashboard", G_CALLBACK(home), e);
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), back);
+    e->back = gtk_button_new_from_icon_name("go-previous-symbolic");
+    gtk_widget_add_css_class(e->back, "flat");
+    gtk_widget_set_tooltip_text(e->back, "Back to dashboard");
+    gtk_accessible_update_property(GTK_ACCESSIBLE(e->back), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                   "Back to dashboard", -1);
+    g_signal_connect_swapped(e->back, "clicked", G_CALLBACK(home), e);
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), e->back);
     GtkWidget *options = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     const char *labels[] = {"New", "Open…", "Keyboard Shortcuts"};
     const char *hints[] = {"Ctrl+T", "Ctrl+O", "F1"};

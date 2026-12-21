@@ -194,6 +194,7 @@ int main(void) {
     g_autoptr(GtkApplication) app = gtk_application_new(NULL, G_APPLICATION_NON_UNIQUE);
     g_assert_true(g_application_register(G_APPLICATION(app), NULL, NULL));
     e = new_editor(app);
+    g_assert_false(gtk_widget_get_visible(e->back));
     g_assert_false(open_here(GDK_BUTTON_PRIMARY, 0));
     g_assert_true(open_here(GDK_BUTTON_PRIMARY, GDK_CONTROL_MASK));
     g_assert_true(open_here(GDK_BUTTON_SECONDARY, 0));
@@ -208,7 +209,10 @@ int main(void) {
     respond("☆ Add to favourites");
     g_assert_true(g_key_file_load_from_file(state, state_path, G_KEY_FILE_NONE, NULL));
     g_assert_true(favourite(first));
-    home(e);
+    g_assert_true(gtk_widget_get_visible(e->back));
+    g_assert_cmpstr(gtk_button_get_icon_name(GTK_BUTTON(e->back)), ==, "go-previous-symbolic");
+    g_signal_emit_by_name(e->back, "clicked");
+    g_assert_false(gtk_widget_get_visible(e->back));
     GtkWidget *recent = gtk_widget_get_last_child(e->dashboard);
     g_assert_true(contains_label(gtk_widget_get_prev_sibling(recent), "sample.md"));
     g_assert_false(contains_label(recent, "sample.md"));

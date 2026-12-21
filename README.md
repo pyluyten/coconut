@@ -40,7 +40,7 @@ tables without outer pipes need a separator row. Ctrl+Z undoes a formatting
 or column change in one step.
 
 
-## Install the Flatpak
+# Install the Flatpak
 
 Install Flatpak using your distribution's package manager. In the directory
 containing the downloaded bundle, run the following commands. The first
@@ -53,9 +53,8 @@ flatpak install --user --bundle ./Coconut-x86_64.flatpak
 flatpak run io.github.pyluyten.Coconut
 ```
 
-Use a bundle built for your CPU architecture. Coconut also appears in the
-desktop application menu. To open a local file from the terminal, pass it
-through the document portal.
+It is possible to open a file in flatpak'ed coconut from a terminal.
+but it is a pain : 
 
 ```sh
 flatpak run --file-forwarding io.github.pyluyten.Coconut @@ "$PWD/README.md" @@
@@ -64,6 +63,7 @@ flatpak run --file-forwarding io.github.pyluyten.Coconut @@ "$PWD/README.md" @@
 The sandbox uses desktop portals for file access. Its settings and recent
 files are stored separately from the native version under
 `~/.var/app/io.github.pyluyten.Coconut/config/coconut/`.
+
 
 ## Build a Flatpak bundle
 
@@ -85,22 +85,6 @@ To install the local build on this machine, run
 ```sh
 flatpak install --user --bundle "./dist/Coconut-$(flatpak --default-arch).flatpak"
 ```
-
-## Build and run natively
-
-Install a C compiler, Make, pkg-config and the development files for GTK
-4.10+ and GtkSourceView 5.4+. On NixOS, enter a development shell with
-`nix-shell -p pkg-config gtk4 gtksourceview5`. Then run
-
-```sh
-make
-./coconut
-./coconut README.md TODO.md
-make check
-```
-
-Tests require a graphical session. For desktop integration run
-`make install` and ensure `~/.local/bin` is on your desktop session's PATH.
 
 ## Additional syntax highlighting
 
