@@ -7,15 +7,8 @@ Use F1 for shortcuts.
 * Mostly for config file & readme
 * Normally ONE file at a time (uncluttered & fit for xdg-open)
 * This is why it is written in C
-* Opening a file from the command line, Open… (Ctrl+O) or the dashboard
-  brings its existing window and column to the front, keeping unsaved edits.
-  New files open in the current window if it has no documents, or in a new
-  window otherwise. Returning to the dashboard keeps existing documents open.
-  Ctrl+click or right-click a favourite or recent file to open it in this window.
-  Opened cards return to the existing document, including unsaved edits.
 * Column based "tab system" so you can diff / merge / whatever
   If you want traditional distinct windows it obviously works too.
-* Ctrl+W closes the current column. Closing the last column closes its window.
 * Drag a dashboard card to another application or Coconut window to open
   the saved file. Unsaved changes stay in the original document.
 * Drag a column title into another Coconut window to move the live document,

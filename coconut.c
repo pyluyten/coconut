@@ -21,6 +21,7 @@ struct Editor {
     GtkStack *stack;
     GtkWidget *dashboard, *columns, *scroll, *back;
     GPtrArray *docs;
+    GPtrArray *cards; // Non-owning, in dashboard reading order.
     Document *active;
     GtkWidget *search_bar, *query, *all_columns, *status;
     gboolean numbers, wrap;
@@ -295,6 +296,7 @@ static void free_doc(Document *doc) {
 static void free_editor(gpointer data) {
     Editor *e = data;
     for (guint i = 0; i < e->docs->len; i++) free_doc(e->docs->pdata[i]);
+    g_ptr_array_unref(e->cards);
     g_ptr_array_unref(e->docs);
     g_free(e);
 }
@@ -450,6 +452,9 @@ static GtkWidget *panel(Editor *e, const char *name) {
 
 static void shortcuts(Editor *e) {
     GtkWidget *box = panel(e, "Keyboard Shortcuts");
+    gtk_box_append(GTK_BOX(box), action_row("Dashboard", "Alt+Home"));
+    gtk_box_append(GTK_BOX(box), action_row("Select a file", "← ↑ ↓ →"));
+    gtk_box_append(GTK_BOX(box), action_row("Open / Open here", "Enter / Ctrl+Enter"));
     gtk_box_append(GTK_BOX(box), action_row("New column", "Ctrl+T / Ctrl+N"));
     gtk_box_append(GTK_BOX(box), action_row("Open…", "Ctrl+O"));
     gtk_box_append(GTK_BOX(box), action_row("Find / Next match", "Ctrl+F"));
@@ -732,10 +737,26 @@ static GtkWidget *preview(Editor *e, Document *doc, GFile *file, gboolean opened
     return b;
 }
 
+static void append_card(Editor *e, GtkWidget *flow, GtkWidget *card) {
+    g_ptr_array_add(e->cards, card);
+    gtk_flow_box_append(GTK_FLOW_BOX(flow), card);
+    gtk_widget_set_focusable(gtk_widget_get_parent(card), FALSE);
+}
+
+static void select_card(Editor *e, guint index) {
+    gtk_window_set_focus_visible(e->window, TRUE);
+    gtk_widget_grab_focus(e->cards->pdata[index]);
+}
+
 static void home(Editor *e) {
+    g_ptr_array_set_size(e->cards, 0);
     gtk_widget_set_visible(e->search_bar, FALSE);
     while (gtk_widget_get_first_child(e->dashboard))
         gtk_box_remove(GTK_BOX(e->dashboard), gtk_widget_get_first_child(e->dashboard));
+    GtkWidget *hint = gtk_label_new("Right click or maintain control to open a file in the same window");
+    gtk_label_set_wrap(GTK_LABEL(hint), TRUE);
+    gtk_widget_add_css_class(hint, "dim-label");
+    gtk_box_append(GTK_BOX(e->dashboard), hint);
     if (e->docs->len) {
         GtkWidget *opened = section(e->dashboard, "Opened");
         GtkWidget *flow = gtk_flow_box_new();
@@ -743,7 +764,7 @@ static void home(Editor *e) {
         gtk_box_append(GTK_BOX(opened), flow);
         for (guint i = 0; i < e->docs->len; i++) {
             Document *doc = e->docs->pdata[i];
-            gtk_flow_box_append(GTK_FLOW_BOX(flow), preview(e, doc, doc->file, TRUE));
+            append_card(e, flow, preview(e, doc, doc->file, TRUE));
         }
     }
     g_autoptr(GHashTable) seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
@@ -759,12 +780,13 @@ static void home(Editor *e) {
             if (!g_hash_table_add(seen, g_strdup(items[i]))) continue;
             count++;
             g_autoptr(GFile) file = g_file_new_for_uri(items[i]);
-            gtk_flow_box_append(GTK_FLOW_BOX(flow), preview(e, lookup(e, file), file, FALSE));
+            append_card(e, flow, preview(e, lookup(e, file), file, FALSE));
         }
         if (!count) gtk_box_append(GTK_BOX(box), gtk_label_new("—"));
     }
     gtk_stack_set_visible_child_name(e->stack, "home");
     gtk_widget_set_visible(e->back, FALSE);
+    if (e->cards->len) select_card(e, 0);
 }
 
 static void settings_changed(GtkCheckButton *b, gboolean *setting) {
@@ -857,8 +879,57 @@ static void search_ui(Editor *e, GtkWidget *root) {
     gtk_box_append(GTK_BOX(e->search_bar), button("×", G_CALLBACK(hide_search), e));
 }
 
+// Flow boxes wrap independently. Use actual card positions across sections.
+static guint adjacent_row(Editor *e, guint index, gboolean up) {
+    graphene_rect_t from;
+    if (!gtk_widget_compute_bounds(e->cards->pdata[index], e->dashboard, &from)) return index;
+    float best_y = G_MAXFLOAT, best_x = G_MAXFLOAT;
+    guint best = index;
+    for (guint i = 0; i < e->cards->len; i++) {
+        graphene_rect_t to;
+        if (!gtk_widget_compute_bounds(e->cards->pdata[i], e->dashboard, &to)) continue;
+        float dy = up ? from.origin.y - to.origin.y : to.origin.y - from.origin.y;
+        if (dy <= 0 || dy > best_y) continue;
+        float dx = ABS(to.origin.x + to.size.width / 2 - from.origin.x - from.size.width / 2);
+        if (dy < best_y || dx < best_x) {
+            best = i;
+            best_y = dy;
+            best_x = dx;
+        }
+    }
+    return best;
+}
+
+static gboolean dashboard_key(Editor *e, guint key, GdkModifierType mods) {
+    if (!e->cards->len) return FALSE;
+    GtkWidget *focus = gtk_window_get_focus(e->window);
+    guint index;
+    gboolean selected = g_ptr_array_find(e->cards, focus, &index);
+    if (key == GDK_KEY_Return || key == GDK_KEY_KP_Enter) {
+        if (!selected || (mods && mods != GDK_CONTROL_MASK)) return FALSE;
+        GFile *file = g_object_get_data(G_OBJECT(focus), "file");
+        if (mods == GDK_CONTROL_MASK && file) open_file(e, file);
+        else g_signal_emit_by_name(focus, "clicked");
+        return TRUE;
+    }
+    if (mods || key < GDK_KEY_Left || key > GDK_KEY_Down) return FALSE;
+    if (!selected) index = 0;
+    else if (key == GDK_KEY_Left) index = index ? index - 1 : 0;
+    else if (key == GDK_KEY_Right) index = MIN(index + 1, e->cards->len - 1);
+    else index = adjacent_row(e, index, key == GDK_KEY_Up);
+    select_card(e, index);
+    return TRUE;
+}
+
 static gboolean keys(GtkEventControllerKey *controller, guint key, guint code,
                      GdkModifierType mods, Editor *e) {
+    GdkModifierType shortcuts_mods = mods & gtk_accelerator_get_default_mod_mask();
+    if (key == GDK_KEY_Home && shortcuts_mods == GDK_ALT_MASK) {
+        home(e);
+        return TRUE;
+    }
+    if (gtk_stack_get_visible_child(e->stack) != e->scroll && dashboard_key(e, key, shortcuts_mods))
+        return TRUE;
     if (key == GDK_KEY_Escape && gtk_widget_get_visible(e->search_bar)) {
         hide_search(e);
         return TRUE;
@@ -980,6 +1051,7 @@ static void app_action(GtkButton *b, gpointer data) {
 static Editor *new_editor(GtkApplication *app) {
     Editor *e = g_new0(Editor, 1);
     e->docs = g_ptr_array_new();
+    e->cards = g_ptr_array_new();
     e->numbers = TRUE;
     e->window = GTK_WINDOW(gtk_application_window_new(app));
     g_object_set_data_full(G_OBJECT(e->window), "editor", e, free_editor);
@@ -1028,6 +1100,7 @@ static Editor *new_editor(GtkApplication *app) {
     gtk_widget_set_margin_start(e->dashboard, 24);
     gtk_widget_set_margin_end(e->dashboard, 24);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(page), e->dashboard);
+    gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(page))), TRUE);
     gtk_stack_add_named(e->stack, page, "home");
     e->scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(e->scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
