@@ -3,7 +3,7 @@
 typedef struct {
     GFile *file;
     char *etag;
-    int width;
+    int width, drag_width;
     GtkTextBuffer *buffer;
     GtkWidget *column, *view, *title;
 } Document;
@@ -13,6 +13,7 @@ static GtkStack *stack;
 static GtkWidget *dashboard, *columns, *scroll;
 static GPtrArray *docs;
 static Document *active;
+static GtkWidget *search_bar, *query, *all_columns, *status;
 static GKeyFile *state;
 static char *state_path;
 static gboolean numbers = TRUE, wrap = FALSE;
@@ -150,6 +151,17 @@ static void open_with(Document *doc) {
     gtk_file_launcher_launch(launcher, window, NULL, NULL, NULL);
 }
 
+static void folder_opened(GObject *source, GAsyncResult *result, gpointer data) {
+    g_autoptr(GError) error = NULL;
+    if (!gtk_file_launcher_open_containing_folder_finish(GTK_FILE_LAUNCHER(source), result, &error))
+        error_message(error->message);
+}
+
+static void show_folder(Document *doc) {
+    g_autoptr(GtkFileLauncher) launcher = gtk_file_launcher_new(doc->file);
+    gtk_file_launcher_open_containing_folder(launcher, window, NULL, folder_opened, NULL);
+}
+
 static void focus_doc(Document *doc) {
     active = doc;
     gtk_stack_set_visible_child(stack, scroll);
@@ -231,6 +243,7 @@ typedef struct {
 static const FileAction actions[] = {
     {"Save", "Ctrl+S", save},
     {"Save As…", "Ctrl+Shift+S", save_as},
+    {"Show Folder", "Ctrl+Shift+L", show_folder},
     {"Open With…", "Ctrl+Shift+O", open_with},
     {"☆ Add to favourites", "Ctrl+D", toggle_star},
     {"− Narrow column", "Ctrl+−", narrow},
@@ -273,6 +286,8 @@ static void shortcuts(void) {
     GtkWidget *box = panel("Keyboard Shortcuts");
     gtk_box_append(GTK_BOX(box), action_row("New column", "Ctrl+T / Ctrl+N"));
     gtk_box_append(GTK_BOX(box), action_row("Open…", "Ctrl+O"));
+    gtk_box_append(GTK_BOX(box), action_row("Find / Next match", "Ctrl+F"));
+    gtk_box_append(GTK_BOX(box), action_row("Previous match", "Ctrl+Shift+F"));
     gtk_box_append(GTK_BOX(box), action_row("Switch columns", "Ctrl+PageUp / PageDown"));
     gtk_box_append(GTK_BOX(box), action_row("Move column", "Ctrl+Shift+PageUp / PageDown"));
     for (guint i = 0; i < G_N_ELEMENTS(actions); i++)
@@ -302,7 +317,7 @@ static void file_actions(Document *doc) {
             ? "★ Remove from favourites" : a->label;
         GtkWidget *b = gtk_button_new();
         gtk_button_set_child(GTK_BUTTON(b), action_row(label, a->shortcut));
-        if (!doc->file && (a->run == toggle_star || a->run == open_with))
+        if (!doc->file && (a->run == toggle_star || a->run == open_with || a->run == show_folder))
             gtk_widget_set_sensitive(b, FALSE);
         g_signal_connect(b, "clicked", G_CALLBACK(run_action), (gpointer)a);
         gtk_box_append(GTK_BOX(box), b);
@@ -320,6 +335,37 @@ static GtkWidget *menu(GtkWidget *contents) {
 
 static void entered(Document *doc) {
     active = doc;
+}
+
+static void drag_begin(GtkGestureDrag *gesture, double x, double y, Document *doc) {
+    focus_doc(doc);
+    doc->drag_width = gtk_widget_get_width(doc->column);
+}
+
+static void drag_update(GtkGestureDrag *gesture, double dx, double dy, Document *doc) {
+    doc->width = CLAMP(doc->drag_width + (int)dx, 360, 3000);
+    configure(doc);
+}
+
+static GtkWidget *column_content(Document *doc) {
+    GtkWidget *body = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_set_hexpand(body, TRUE);
+    gtk_box_append(GTK_BOX(doc->column), body);
+    GtkWidget *grip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_hexpand(grip, FALSE);
+    gtk_widget_set_size_request(grip, 10, -1);
+    gtk_widget_set_cursor_from_name(grip, "col-resize");
+    gtk_widget_set_tooltip_text(grip, "Drag to resize column");
+    GtkWidget *line = gtk_separator_new(GTK_ORIENTATION_VERTICAL);
+    gtk_widget_set_hexpand(line, TRUE);
+    gtk_widget_set_halign(line, GTK_ALIGN_CENTER);
+    gtk_box_append(GTK_BOX(grip), line);
+    GtkGesture *drag = gtk_gesture_drag_new();
+    g_signal_connect(drag, "drag-begin", G_CALLBACK(drag_begin), doc);
+    g_signal_connect(drag, "drag-update", G_CALLBACK(drag_update), doc);
+    gtk_widget_add_controller(grip, GTK_EVENT_CONTROLLER(drag));
+    gtk_box_append(GTK_BOX(doc->column), grip);
+    return body;
 }
 
 static void open_file(GFile *file) {
@@ -340,21 +386,22 @@ static void open_file(GFile *file) {
     g_ptr_array_add(docs, doc);
     doc->file = file ? g_object_ref(file) : NULL;
     doc->etag = etag;
-    doc->column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    doc->column = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_widget_set_hexpand(doc->column, TRUE);
     gtk_box_append(GTK_BOX(columns), doc->column);
+    GtkWidget *body = column_content(doc);
     GtkWidget *bar = gtk_center_box_new();
-    gtk_box_append(GTK_BOX(doc->column), bar);
+    gtk_box_append(GTK_BOX(body), bar);
     doc->title = button("", G_CALLBACK(file_actions), doc);
     GtkWidget *label = gtk_label_new(NULL);
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_MIDDLE);
     gtk_button_set_child(GTK_BUTTON(doc->title), label);
     gtk_center_box_set_center_widget(GTK_CENTER_BOX(bar), doc->title);
-    gtk_center_box_set_end_widget(GTK_CENTER_BOX(bar), button("×", G_CALLBACK(close_doc), doc));
+    gtk_widget_add_css_class(doc->title, "flat");
 
     GtkWidget *pane = gtk_scrolled_window_new();
     gtk_widget_set_vexpand(pane, TRUE);
-    gtk_box_append(GTK_BOX(doc->column), pane);
+    gtk_box_append(GTK_BOX(body), pane);
     doc->view = gtk_source_view_new();
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(pane), doc->view);
     gtk_text_view_set_monospace(GTK_TEXT_VIEW(doc->view), TRUE);
@@ -399,10 +446,23 @@ static void read_preview(GTask *task, gpointer source, gpointer data, GCancellab
     g_task_return_pointer(task, g_strdup("Preview unavailable"), g_free);
 }
 
+enum { PREVIEW_LINES = 6, PREVIEW_CHARS = 28 };
+
+// Keep card heights consistent even when a file contains many paragraphs.
+static void set_sample(GtkWidget *box, const char *text) {
+    g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+    guint i = 0;
+    for (GtkWidget *label = gtk_widget_get_first_child(box); label;
+         label = gtk_widget_get_next_sibling(label)) {
+        while (lines[i] && !*g_strchomp(lines[i])) i++;
+        gtk_label_set_text(GTK_LABEL(label), lines[i] ? lines[i++] : "");
+    }
+}
+
 static void preview_ready(GObject *source, GAsyncResult *result, gpointer data) {
-    g_autoptr(GtkLabel) label = data;
+    g_autoptr(GtkWidget) snippet = data;
     g_autofree char *text = g_task_propagate_pointer(G_TASK(result), NULL);
-    gtk_label_set_text(label, text);
+    set_sample(snippet, text);
 }
 
 static GtkWidget *preview(Document *doc, GFile *file) {
@@ -411,7 +471,7 @@ static GtkWidget *preview(Document *doc, GFile *file) {
         GtkTextIter start, end;
         gtk_text_buffer_get_start_iter(doc->buffer, &start);
         end = start;
-        gtk_text_iter_forward_chars(&end, 240);
+        gtk_text_iter_forward_chars(&end, 768);
         sample = gtk_text_buffer_get_text(doc->buffer, &start, &end, FALSE);
     }
     g_autofree char *name = doc ? name_of(doc) : g_file_get_basename(file);
@@ -422,24 +482,28 @@ static GtkWidget *preview(Document *doc, GFile *file) {
     if (file) g_object_set_data_full(G_OBJECT(b), "file", g_object_ref(file), g_object_unref);
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
     gtk_button_set_child(GTK_BUTTON(b), box);
-    GtkWidget *snippet = gtk_label_new(sample && *sample ? sample : "Empty document");
-    if (!doc) {
-        gtk_label_set_text(GTK_LABEL(snippet), "…");
+    GtkWidget *snippet = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_widget_add_css_class(snippet, "monospace");
+    gtk_widget_add_css_class(snippet, "dim-label");
+    for (int i = 0; i < PREVIEW_LINES; i++) {
+        GtkWidget *line = gtk_label_new("");
+        gtk_label_set_single_line_mode(GTK_LABEL(line), TRUE);
+        gtk_label_set_xalign(GTK_LABEL(line), 0);
+        gtk_label_set_width_chars(GTK_LABEL(line), PREVIEW_CHARS);
+        gtk_label_set_max_width_chars(GTK_LABEL(line), PREVIEW_CHARS);
+        gtk_label_set_ellipsize(GTK_LABEL(line), PANGO_ELLIPSIZE_END);
+        gtk_box_append(GTK_BOX(snippet), line);
+    }
+    if (doc) set_sample(snippet, *sample ? sample : "Empty document");
+    else {
+        set_sample(snippet, "…");
         g_autoptr(GTask) task = g_task_new(file, NULL, preview_ready, g_object_ref(snippet));
         g_task_run_in_thread(task, read_preview);
     }
-    gtk_widget_add_css_class(snippet, "monospace");
-    gtk_widget_add_css_class(snippet, "dim-label");
-    gtk_label_set_xalign(GTK_LABEL(snippet), 0);
-    gtk_label_set_yalign(GTK_LABEL(snippet), 0);
-    gtk_label_set_wrap(GTK_LABEL(snippet), TRUE);
-    gtk_label_set_wrap_mode(GTK_LABEL(snippet), PANGO_WRAP_WORD_CHAR);
-    gtk_label_set_lines(GTK_LABEL(snippet), 3);
-    gtk_label_set_max_width_chars(GTK_LABEL(snippet), 19);
-    gtk_label_set_ellipsize(GTK_LABEL(snippet), PANGO_ELLIPSIZE_END);
-    gtk_widget_set_size_request(snippet, 148, 58);
     gtk_box_append(GTK_BOX(box), snippet);
     GtkWidget *heading = gtk_label_new(caption);
+    gtk_label_set_single_line_mode(GTK_LABEL(heading), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(heading), PREVIEW_CHARS);
     gtk_label_set_ellipsize(GTK_LABEL(heading), PANGO_ELLIPSIZE_MIDDLE);
     gtk_box_append(GTK_BOX(box), heading);
     if (file) {
@@ -450,6 +514,7 @@ static GtkWidget *preview(Document *doc, GFile *file) {
 }
 
 static void home(void) {
+    gtk_widget_set_visible(search_bar, FALSE);
     while (gtk_widget_get_first_child(dashboard))
         gtk_box_remove(GTK_BOX(dashboard), gtk_widget_get_first_child(dashboard));
     if (docs->len) {
@@ -498,8 +563,83 @@ static void setting(GtkWidget *box, const char *label, gboolean *value) {
     gtk_box_append(GTK_BOX(box), b);
 }
 
+static void find_match(gboolean backward, gboolean incremental) {
+    const char *needle = gtk_editable_get_text(GTK_EDITABLE(query));
+    gtk_label_set_text(GTK_LABEL(status), "");
+    guint start;
+    if (!*needle || !active || !g_ptr_array_find(docs, active, &start)) return;
+    gboolean all = gtk_check_button_get_active(GTK_CHECK_BUTTON(all_columns));
+    guint count = all ? docs->len : 1;
+    // Search from the selection, visit other columns, then wrap to the starting one.
+    for (guint step = 0; step <= count; step++) {
+        guint index = step == count ? start :
+            (start + (backward ? docs->len - step : step)) % docs->len;
+        Document *doc = docs->pdata[index];
+        GtkTextIter from, to, left, right;
+        if (!step) {
+            gtk_text_buffer_get_selection_bounds(doc->buffer, &left, &right);
+            from = backward || incremental ? left : right;
+        } else if (backward) gtk_text_buffer_get_end_iter(doc->buffer, &from);
+        else gtk_text_buffer_get_start_iter(doc->buffer, &from);
+        GtkTextSearchFlags flags = GTK_TEXT_SEARCH_CASE_INSENSITIVE | GTK_TEXT_SEARCH_TEXT_ONLY;
+        gboolean found = backward
+            ? gtk_text_iter_backward_search(&from, needle, flags, &left, &to, NULL)
+            : gtk_text_iter_forward_search(&from, needle, flags, &left, &to, NULL);
+        if (!found) continue;
+        active = doc;
+        gtk_text_buffer_select_range(doc->buffer, &to, &left);
+        gtk_text_view_scroll_to_iter(GTK_TEXT_VIEW(doc->view), &left, 0.1, FALSE, 0, 0);
+        graphene_rect_t bounds;
+        if (gtk_widget_compute_bounds(doc->column, columns, &bounds)) {
+            GtkAdjustment *adj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(scroll));
+            double x = bounds.origin.x;
+            gtk_adjustment_clamp_page(adj, x, x + MIN(bounds.size.width, gtk_adjustment_get_page_size(adj)));
+        }
+        g_autofree char *name = name_of(doc);
+        g_autofree char *summary = g_strdup_printf("%u · %s", index + 1, name);
+        gtk_label_set_text(GTK_LABEL(status), summary);
+        return;
+    }
+    gtk_label_set_text(GTK_LABEL(status), "No matches");
+}
+
+static void search_changed(void) { find_match(FALSE, TRUE); }
+static void next_match(void) { find_match(FALSE, FALSE); }
+static void previous_match(void) { find_match(TRUE, FALSE); }
+
+static void hide_search(void) {
+    gtk_widget_set_visible(search_bar, FALSE);
+    if (active) focus_doc(active);
+}
+
+static void search_ui(GtkWidget *root) {
+    search_bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    gtk_widget_set_visible(search_bar, FALSE);
+    gtk_box_append(GTK_BOX(root), search_bar);
+    query = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(query), "Find");
+    gtk_widget_set_hexpand(query, TRUE);
+    g_signal_connect(query, "changed", G_CALLBACK(search_changed), NULL);
+    g_signal_connect(query, "activate", G_CALLBACK(next_match), NULL);
+    gtk_box_append(GTK_BOX(search_bar), query);
+    all_columns = gtk_check_button_new_with_label("All columns");
+    g_signal_connect(all_columns, "toggled", G_CALLBACK(search_changed), NULL);
+    gtk_box_append(GTK_BOX(search_bar), all_columns);
+    status = gtk_label_new("");
+    gtk_label_set_max_width_chars(GTK_LABEL(status), 22);
+    gtk_label_set_ellipsize(GTK_LABEL(status), PANGO_ELLIPSIZE_MIDDLE);
+    gtk_box_append(GTK_BOX(search_bar), status);
+    gtk_box_append(GTK_BOX(search_bar), button("↑", G_CALLBACK(previous_match), NULL));
+    gtk_box_append(GTK_BOX(search_bar), button("↓", G_CALLBACK(next_match), NULL));
+    gtk_box_append(GTK_BOX(search_bar), button("×", G_CALLBACK(hide_search), NULL));
+}
+
 static gboolean keys(GtkEventControllerKey *controller, guint key, guint code,
                      GdkModifierType mods, gpointer data) {
+    if (key == GDK_KEY_Escape && gtk_widget_get_visible(search_bar)) {
+        hide_search();
+        return TRUE;
+    }
     if (key == GDK_KEY_F1) {
         shortcuts();
         return TRUE;
@@ -507,6 +647,21 @@ static gboolean keys(GtkEventControllerKey *controller, guint key, guint code,
     if (!(mods & GDK_CONTROL_MASK) || (mods & GDK_ALT_MASK)) return FALSE;
     gboolean editing = gtk_stack_get_visible_child(stack) == scroll && active;
     switch (gdk_keyval_to_lower(key)) {
+    case GDK_KEY_f:
+        if (!editing) return FALSE;
+        if (gtk_widget_get_visible(search_bar))
+            find_match((mods & GDK_SHIFT_MASK) != 0, FALSE);
+        else {
+            gtk_widget_set_visible(search_bar, TRUE);
+            gtk_widget_grab_focus(query);
+            gtk_editable_select_region(GTK_EDITABLE(query), 0, -1);
+            find_match((mods & GDK_SHIFT_MASK) != 0, FALSE);
+        }
+        break;
+    case GDK_KEY_l:
+        if (!editing || !active->file || !(mods & GDK_SHIFT_MASK)) return FALSE;
+        show_folder(active);
+        break;
     case GDK_KEY_o:
         if (mods & GDK_SHIFT_MASK) {
             if (!editing || !active->file) return FALSE;
@@ -617,7 +772,11 @@ static void activate(GtkApplication *app) {
     gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), settings);
 
     stack = GTK_STACK(gtk_stack_new());
-    gtk_window_set_child(window, GTK_WIDGET(stack));
+    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    gtk_window_set_child(window, root);
+    search_ui(root);
+    gtk_widget_set_vexpand(GTK_WIDGET(stack), TRUE);
+    gtk_box_append(GTK_BOX(root), GTK_WIDGET(stack));
     GtkWidget *page = gtk_scrolled_window_new();
     dashboard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 32);
     gtk_widget_set_margin_top(dashboard, 24);
@@ -627,7 +786,7 @@ static void activate(GtkApplication *app) {
     gtk_stack_add_named(stack, page, "home");
     scroll = gtk_scrolled_window_new();
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
-    columns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    columns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), columns);
     gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(scroll))), TRUE);
     gtk_stack_add_named(stack, scroll, "editor");
