@@ -14,7 +14,7 @@ typedef struct {
     char *etag;
     int width, drag_width;
     GtkTextBuffer *buffer;
-    GtkWidget *column, *view, *title;
+    GtkWidget *column, *view, *title, *content, *minimap;
 } Document;
 
 struct Editor {
@@ -25,7 +25,7 @@ struct Editor {
     GPtrArray *cards; // Non-owning, in dashboard reading order.
     Document *active;
     GtkWidget *search_bar, *query, *all_columns, *status;
-    gboolean numbers, wrap;
+    gboolean numbers, wrap, minimap;
 };
 
 static Editor *new_editor(GtkApplication *app);
@@ -249,10 +249,39 @@ static void focus_doc(Document *doc) {
     gtk_widget_grab_focus(doc->view);
 }
 
+static void minimap_pressed(GtkGestureClick *gesture, int count, double x, double y, Document *doc) {
+    GtkTextView *map = GTK_TEXT_VIEW(doc->minimap);
+    GtkTextView *view = GTK_TEXT_VIEW(doc->view);
+    // The map shares the buffer but has its own font, layout and scroll offset.
+    int bx, by;
+    GtkTextIter at;
+    gtk_text_view_window_to_buffer_coords(map, GTK_TEXT_WINDOW_WIDGET, x, y, &bx, &by);
+    gtk_text_view_get_iter_at_location(map, &at, bx, by);
+    multiple_exit(view);
+    focus_doc(doc);
+    gtk_text_buffer_place_cursor(doc->buffer, &at);
+    // GtkSourceMap handles scrolling and dragging after the capture phase.
+}
+
 static void configure(Document *doc) {
     Editor *e = doc->owner;
     gtk_source_view_set_show_line_numbers(GTK_SOURCE_VIEW(doc->view), e->numbers);
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(doc->view), e->wrap ? GTK_WRAP_WORD_CHAR : GTK_WRAP_NONE);
+    if (e->minimap && !doc->minimap) {
+        doc->minimap = gtk_source_map_new();
+        gtk_source_map_set_view(GTK_SOURCE_MAP(doc->minimap), GTK_SOURCE_VIEW(doc->view));
+        gtk_text_view_set_pixels_below_lines(GTK_TEXT_VIEW(doc->minimap), 1);
+        gtk_widget_set_opacity(doc->minimap, 0.63);
+        GtkGesture *click = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), GDK_BUTTON_PRIMARY);
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_CAPTURE);
+        g_signal_connect(click, "pressed", G_CALLBACK(minimap_pressed), doc);
+        gtk_widget_add_controller(doc->minimap, GTK_EVENT_CONTROLLER(click));
+        gtk_box_append(GTK_BOX(doc->content), doc->minimap);
+    } else if (!e->minimap && doc->minimap) {
+        gtk_box_remove(GTK_BOX(doc->content), doc->minimap);
+        doc->minimap = NULL;
+    }
     gboolean fill = e->docs->len == 1 && !doc->width;
     gtk_widget_set_hexpand(doc->column, fill);
     gtk_widget_set_size_request(doc->column, fill ? -1 : (doc->width ? doc->width : 600), -1);
@@ -586,7 +615,10 @@ static void open_file(Editor *e, GFile *file) {
     gtk_widget_set_vexpand(pane, TRUE);
     doc->view = gtk_source_view_new();
     multiple_attach(GTK_TEXT_VIEW(doc->view), GTK_BOX(body));
-    gtk_box_append(GTK_BOX(body), pane);
+    doc->content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_box_append(GTK_BOX(body), doc->content);
+    gtk_widget_set_hexpand(pane, TRUE);
+    gtk_box_append(GTK_BOX(doc->content), pane);
     markup_attach(GTK_TEXT_VIEW(doc->view));
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(pane), doc->view);
     gtk_text_view_set_monospace(GTK_TEXT_VIEW(doc->view), TRUE);
@@ -1059,6 +1091,7 @@ static Editor *new_editor(GtkApplication *app) {
     e->docs = g_ptr_array_new();
     e->cards = g_ptr_array_new();
     e->numbers = TRUE;
+    e->minimap = TRUE;
     e->window = GTK_WINDOW(gtk_application_window_new(app));
     g_object_set_data_full(G_OBJECT(e->window), "editor", e, free_editor);
     gtk_window_set_title(e->window, "Coconut");
@@ -1084,6 +1117,7 @@ static Editor *new_editor(GtkApplication *app) {
     }
     setting(e, options, "Line numbers", &e->numbers);
     setting(e, options, "Wrap lines", &e->wrap);
+    setting(e, options, "Minimap", &e->minimap);
     GtkWidget *settings = menu(options);
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(settings), "open-menu-symbolic");
     gtk_header_bar_pack_end(GTK_HEADER_BAR(bar), settings);
