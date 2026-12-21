@@ -1,0 +1,9 @@
+/coconut
+/coconut-test
+*.o
+
+# Local development
+/AGENTS-LOCAL.md
+/.direnv/
+/result
+/result-*
