@@ -241,12 +241,39 @@ static void show_folder(Document *doc) {
     gtk_file_launcher_open_containing_folder(launcher, e->window, NULL, folder_opened, g_object_ref(e->window));
 }
 
+static void reveal_column(Document *doc) {
+    Editor *e = doc->owner;
+    graphene_rect_t bounds;
+    if (gtk_widget_compute_bounds(doc->column, e->columns, &bounds)) {
+        GtkAdjustment *adj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(e->scroll));
+        double x = bounds.origin.x;
+        gtk_adjustment_clamp_page(adj, x, x + MIN(bounds.size.width, gtk_adjustment_get_page_size(adj)));
+    }
+}
+
+// A newly attached column has no allocation until GTK lays out the viewport.
+static gboolean reveal_after_layout(GtkWidget *column, GdkFrameClock *clock, gpointer data) {
+    Document *doc = g_object_get_data(G_OBJECT(column), "doc");
+    Editor *e = doc->owner;
+    if (e->active != doc || gtk_stack_get_visible_child(e->stack) != e->scroll)
+        return G_SOURCE_REMOVE;
+    if (!gtk_widget_get_width(column)) return G_SOURCE_CONTINUE;
+    reveal_column(doc);
+    return G_SOURCE_REMOVE;
+}
+
 static void focus_doc(Document *doc) {
     Editor *e = doc->owner;
+    gboolean opening = gtk_stack_get_visible_child(e->stack) != e->scroll ||
+                       !gtk_widget_get_mapped(doc->column) || !gtk_widget_get_width(doc->column);
     e->active = doc;
     gtk_stack_set_visible_child(e->stack, e->scroll);
     gtk_widget_set_visible(e->back, TRUE);
     gtk_widget_grab_focus(doc->view);
+    if (opening)
+        gtk_widget_add_tick_callback(doc->column, reveal_after_layout, NULL, NULL);
+    else
+        reveal_column(doc);
 }
 
 static void minimap_pressed(GtkGestureClick *gesture, int count, double x, double y, Document *doc) {
@@ -484,9 +511,9 @@ static void shortcuts(Editor *e) {
     GtkWidget *box = panel(e, "Keyboard Shortcuts");
     gtk_box_append(GTK_BOX(box), action_row("Dashboard", "Alt+Home"));
     gtk_box_append(GTK_BOX(box), action_row("Select a file", "← ↑ ↓ →"));
-    gtk_box_append(GTK_BOX(box), action_row("Open / Open here", "Enter / Ctrl+Enter"));
+    gtk_box_append(GTK_BOX(box), action_row("Open / Open here", "Enter / Ctrl+Enter or Ctrl+Tab"));
     gtk_box_append(GTK_BOX(box), action_row("Multiple cursors", "Ctrl+M · ↑ ↓ · Esc"));
-    gtk_box_append(GTK_BOX(box), action_row("New column", "Ctrl+T / Ctrl+N"));
+    gtk_box_append(GTK_BOX(box), action_row("New column", "Ctrl+T / Ctrl+N / Ctrl+Tab"));
     gtk_box_append(GTK_BOX(box), action_row("Open…", "Ctrl+O"));
     gtk_box_append(GTK_BOX(box), action_row("Find / Next match", "Ctrl+F"));
     gtk_box_append(GTK_BOX(box), action_row("Previous match", "Ctrl+Shift+F"));
@@ -870,12 +897,7 @@ static void find_match(Editor *e, gboolean backward, gboolean incremental) {
         markup_reveal(doc->buffer, &left);
         gtk_text_buffer_select_range(doc->buffer, &to, &left);
         gtk_text_view_scroll_to_iter(GTK_TEXT_VIEW(doc->view), &left, 0.1, FALSE, 0, 0);
-        graphene_rect_t bounds;
-        if (gtk_widget_compute_bounds(doc->column, e->columns, &bounds)) {
-            GtkAdjustment *adj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(e->scroll));
-            double x = bounds.origin.x;
-            gtk_adjustment_clamp_page(adj, x, x + MIN(bounds.size.width, gtk_adjustment_get_page_size(adj)));
-        }
+        reveal_column(doc);
         g_autofree char *name = name_of(doc);
         g_autofree char *summary = g_strdup_printf("%u · %s", index + 1, name);
         gtk_label_set_text(GTK_LABEL(e->status), summary);
@@ -941,7 +963,8 @@ static gboolean dashboard_key(Editor *e, guint key, GdkModifierType mods) {
     GtkWidget *focus = gtk_window_get_focus(e->window);
     guint index;
     gboolean selected = g_ptr_array_find(e->cards, focus, &index);
-    if (key == GDK_KEY_Return || key == GDK_KEY_KP_Enter) {
+    if (key == GDK_KEY_Return || key == GDK_KEY_KP_Enter ||
+        (key == GDK_KEY_Tab && mods == GDK_CONTROL_MASK)) {
         if (!selected || (mods && mods != GDK_CONTROL_MASK)) return FALSE;
         GFile *file = g_object_get_data(G_OBJECT(focus), "file");
         if (mods == GDK_CONTROL_MASK && file) open_file(e, file);
@@ -1022,7 +1045,8 @@ static gboolean keys(GtkEventControllerKey *controller, guint key, guint code,
             break;
         }
         G_GNUC_FALLTHROUGH;
-    case GDK_KEY_t: open_file(e, NULL); break;
+    case GDK_KEY_t:
+    case GDK_KEY_Tab: open_file(e, NULL); break;
     case GDK_KEY_s:
         if (!editing) return FALSE;
         if (mods & GDK_SHIFT_MASK) save_as(e->active);
@@ -1146,7 +1170,7 @@ static Editor *new_editor(GtkApplication *app) {
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(e->scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
     e->columns = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(e->scroll), e->columns);
-    gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(e->scroll))), TRUE);
+    gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(e->scroll))), FALSE);
     gtk_stack_add_named(e->stack, e->scroll, "editor");
     GtkEventController *keyboard = gtk_event_controller_key_new();
     gtk_event_controller_set_propagation_phase(keyboard, GTK_PHASE_CAPTURE);

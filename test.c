@@ -301,7 +301,8 @@ int main(void) {
     g_assert_true(g_file_get_contents(path, &saved, NULL, NULL));
     g_assert_cmpstr(saved, ==, "# été");
     home(e);
-    g_assert_false(keys(NULL, GDK_KEY_Tab, 0, GDK_CONTROL_MASK, e));
+    shortcut(GDK_KEY_Tab, FALSE);
+    g_assert_true(gtk_window_get_focus(e->window) == first->view);
     shortcut(GDK_KEY_t, FALSE);
     g_assert_cmpuint(e->docs->len, ==, 2);
     Document *second = e->active;
@@ -505,6 +506,20 @@ int main(void) {
     g_assert_true(e->active == lookup(e, file2));
     g_assert_cmpuint(e->docs->len, ==, 2);
     close_doc(e->active);
+    shortcut(GDK_KEY_Tab, FALSE);
+    shortcut(GDK_KEY_Tab, FALSE);
+    g_assert_cmpuint(e->docs->len, ==, 3);
+    g_assert_true(gtk_window_get_focus(e->window) == e->active->view);
+    home(e);
+    select_card(e, 3);
+    shortcut(GDK_KEY_Tab, FALSE);
+    pump_events(350);
+    g_assert_true(e->active == lookup(e, file2));
+    g_assert_true(gtk_window_get_focus(e->window) == e->active->view);
+    GtkAdjustment *horizontal = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(e->scroll));
+    g_assert_cmpfloat_with_epsilon(gtk_adjustment_get_value(horizontal) +
+        gtk_adjustment_get_page_size(horizontal), gtk_adjustment_get_upper(horizontal), 2);
+    while (e->docs->len > 1) close_doc(e->active);
     g_remove(path2);
     focus_doc(e->active);
     gtk_text_buffer_insert_at_cursor(e->active->buffer, "draft", -1);
