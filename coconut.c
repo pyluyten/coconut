@@ -356,6 +356,10 @@ static void init_dashboard_style(void) {
         "button.mode:checked image { opacity: 1; }"
         ".coconut-light headerbar, .coconut-light .dashboard { background: #edf2f6; color: #172d40; }"
         ".coconut-dark headerbar { background: #202b39; color: #f0f5fa; border-color: #435669; }"
+        ".coconut-dark .column-grip { background: #202b39; }"
+        ".coconut-dark .column-grip separator { background: #435669; }"
+        ".coconut-dark .column-grip:hover { background: #304155; }"
+        ".coconut-dark .column-grip:hover separator { background: #819ab4; }"
         "headerbar.coconut-bar button { background: transparent; color: inherit; border-color: transparent;"
         "  box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; }"
         ".coconut-dark headerbar popover > contents, .coconut-dark headerbar popover > arrow {"
@@ -920,6 +924,7 @@ static GtkWidget *column_content(Document *doc) {
     gtk_box_append(GTK_BOX(doc->column), body);
     GtkWidget *grip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     doc->grip = grip;
+    gtk_widget_add_css_class(grip, "column-grip");
     gtk_widget_set_hexpand(grip, FALSE);
     gtk_widget_set_size_request(grip, 10, -1);
     gtk_widget_set_cursor_from_name(grip, "col-resize");
