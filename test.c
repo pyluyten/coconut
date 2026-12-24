@@ -367,6 +367,8 @@ int main(void) {
     GtkWidget *recent = gtk_widget_get_last_child(e->dashboard);
     g_assert_true(contains_label(gtk_widget_get_prev_sibling(recent), "sample.md"));
     g_assert_false(contains_label(recent, "sample.md"));
+    g_assert_true(contains_label(e->cards->pdata[0], path));
+    g_assert_true(contains_label(e->cards->pdata[1], path));
     g_assert_true(contains_label(e->dashboard, "Right click or maintain control to open a file in the same window"));
     pump_events(150);
     g_assert_true(gtk_window_get_focus(e->window) == e->cards->pdata[0]);

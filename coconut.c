@@ -376,8 +376,11 @@ static void init_dashboard_style(void) {
         ".coconut-light .preview { background: #ffffff; color: #203448; border: 1px solid #becdd9; }"
         ".coconut-dark .preview { background: #253242; color: #eef5fc; border: 1px solid #485d70; }"
         ".dashboard .filename { font-weight: bold; padding-top: 6px; }"
-        ".coconut-light .filename { color: #00665e; border-top: 1px solid #dfe8ef; }"
-        ".coconut-dark .filename { color: #74e6ce; border-top: 1px solid #435669; }"
+        ".dashboard .filepath { font-size: 0.88em; opacity: 0.8; }"
+        ".coconut-light .filename { color: mix(@theme_selected_bg_color, black, 0.22); border-top: 1px solid #dfe8ef; }"
+        ".coconut-dark .filename { color: mix(@theme_selected_bg_color, white, 0.35); border-top: 1px solid #435669; }"
+        ".coconut-light.has-accent .filename { color: mix(@accent_color, black, 0.22); }"
+        ".coconut-dark.has-accent .filename { color: mix(@accent_color, white, 0.35); }"
         ".coconut-light .preview:hover { background: #f0fbfa; border-color: #168378; }"
         ".coconut-dark .preview:hover { background: #2e4252; border-color: #74e6ce; }"
         ".dashboard .preview:focus-visible { outline: 2px solid; outline-offset: -2px; }"
@@ -412,6 +415,13 @@ static GtkSourceStyleScheme *editor_scheme(Editor *e) {
 static void refresh_colors(Editor *e) {
     gboolean dark = use_dark_style(e);
     GtkWidget *window = GTK_WIDGET(e->window);
+    GtkSettings *settings = gtk_widget_get_settings(window);
+    if (g_object_class_find_property(G_OBJECT_GET_CLASS(settings), "gtk-accent-color")) {
+        g_autoptr(GdkRGBA) accent = NULL;
+        g_object_get(settings, "gtk-accent-color", &accent, NULL);
+        if (accent && accent->alpha > 0) gtk_widget_add_css_class(window, "has-accent");
+        else gtk_widget_remove_css_class(window, "has-accent");
+    }
     gtk_widget_remove_css_class(window, dark ? "coconut-light" : "coconut-dark");
     gtk_widget_add_css_class(window, dark ? "coconut-dark" : "coconut-light");
     GtkSourceStyleScheme *scheme = editor_scheme(e);
@@ -485,7 +495,7 @@ static void appearance_options(Editor *e, GtkWidget *box) {
     g_signal_connect(themes, "clicked", G_CALLBACK(app_action), GUINT_TO_POINTER(3));
     gtk_box_append(GTK_BOX(box), themes);
     GtkSettings *settings = gtk_settings_get_default();
-    const char *signals[] = {"notify::gtk-interface-color-scheme", "notify::gtk-theme-name",
+    const char *signals[] = {"notify::gtk-accent-color", "notify::gtk-interface-color-scheme", "notify::gtk-theme-name",
                              "notify::gtk-application-prefer-dark-theme"};
     for (guint i = 0; i < G_N_ELEMENTS(signals); i++)
         g_signal_connect_object(settings, signals[i], G_CALLBACK(desktop_changed), e->window, 0);
@@ -1091,6 +1101,15 @@ static GtkWidget *preview(Editor *e, Document *doc, GFile *file, gboolean opened
     gtk_box_append(GTK_BOX(box), heading);
     if (file) {
         g_autofree char *path = g_file_get_parse_name(file);
+        GtkWidget *location = gtk_label_new(path);
+        gtk_widget_add_css_class(location, "filepath");
+        gtk_label_set_max_width_chars(GTK_LABEL(location), PREVIEW_CHARS);
+        gtk_label_set_wrap(GTK_LABEL(location), TRUE);
+        gtk_label_set_wrap_mode(GTK_LABEL(location), PANGO_WRAP_WORD_CHAR);
+        gtk_label_set_lines(GTK_LABEL(location), 2);
+        gtk_label_set_ellipsize(GTK_LABEL(location), PANGO_ELLIPSIZE_MIDDLE);
+        gtk_label_set_justify(GTK_LABEL(location), GTK_JUSTIFY_CENTER);
+        gtk_box_append(GTK_BOX(box), location);
         g_autofree char *tip = opened ? g_strdup(path) :
             g_strconcat(path, "\nCtrl+click or right-click to open in this window", NULL);
         gtk_widget_set_tooltip_text(b, tip);
