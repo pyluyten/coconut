@@ -126,6 +126,24 @@ static Document *lookup(Editor *e, GFile *file) {
     return NULL;
 }
 
+static gboolean debug_files;
+
+static void trace_file(const char *stage, GFile *file, const GError *error) {
+    if (!debug_files) return;
+    g_printerr("[Coconut] %s", stage);
+    if (file) {
+        g_autofree char *uri = g_file_get_uri(file);
+        g_autoptr(GUri) parsed = g_uri_parse(uri, G_URI_FLAGS_ENCODED, NULL);
+        g_autofree char *safe = parsed ? g_uri_to_string_partial(parsed,
+            G_URI_HIDE_USERINFO | G_URI_HIDE_QUERY | G_URI_HIDE_FRAGMENT) : NULL;
+        g_printerr(" uri=%s native=%s backend=%s", safe ? safe : "(invalid)",
+                   g_file_is_native(file) ? "yes" : "no", G_OBJECT_TYPE_NAME(file));
+    }
+    if (error)
+        g_printerr(" error=%s/%d %s", g_quark_to_string(error->domain), error->code, error->message);
+    g_printerr("\n");
+}
+
 static void write_file(Document *doc, GFile *file) {
     Editor *e = doc->owner;
     Document *existing = lookup(e, file);
@@ -138,11 +156,14 @@ static void write_file(Document *doc, GFile *file) {
     g_autofree char *text = gtk_text_buffer_get_text(doc->buffer, &start, &end, TRUE);
     g_autoptr(GError) error = NULL;
     char *etag = NULL;
+    trace_file("write.begin", file, NULL);
     if (!g_file_replace_contents(file, text, strlen(text), existing ? doc->etag : NULL,
                                  FALSE, G_FILE_CREATE_NONE, &etag, NULL, &error)) {
+        trace_file("write.failed", file, error);
         error_message(e, error->message);
         return;
     }
+    trace_file("write.ok", file, NULL);
     g_set_object(&doc->file, file);
     g_free(doc->etag);
     doc->etag = etag;
@@ -172,6 +193,7 @@ static void open_default(GtkApplication *app, Editor *origin, GFile **files, int
     for (int i = 0; i < count; i++) {
         Document *doc = find_open_document(app, files[i]);
         if (doc) {
+            trace_file("open.existing", files[i], NULL);
             focus_doc(doc);
             gtk_window_present(doc->owner->window);
         } else {
@@ -200,6 +222,7 @@ static void chosen(GObject *source, GAsyncResult *result, gpointer data) {
     Editor *e = g_object_get_data(G_OBJECT(parent), "editor");
     g_autoptr(GFile) file = data ? gtk_file_dialog_save_finish(dialog, result, &error)
                                 : gtk_file_dialog_open_finish(dialog, result, &error);
+    trace_file(data ? "chooser.save.result" : "chooser.open.result", file, error);
     if (file) {
         if (data) write_file(data, file);
         else open_from_editor(e, file);
@@ -212,12 +235,14 @@ static void save_as(Document *doc) {
     g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
     g_object_set_data_full(G_OBJECT(dialog), "parent", g_object_ref(e->window), g_object_unref);
     if (doc->file) gtk_file_dialog_set_initial_file(dialog, doc->file);
+    trace_file("chooser.save.begin", NULL, NULL);
     gtk_file_dialog_save(dialog, e->window, NULL, chosen, doc);
 }
 
 static void choose_file(Editor *e) {
     g_autoptr(GtkFileDialog) dialog = gtk_file_dialog_new();
     g_object_set_data_full(G_OBJECT(dialog), "parent", g_object_ref(e->window), g_object_unref);
+    trace_file("chooser.open.begin", NULL, NULL);
     gtk_file_dialog_open(dialog, e->window, NULL, chosen, NULL);
 }
 
@@ -941,15 +966,51 @@ static GtkWidget *column_content(Document *doc) {
     return body;
 }
 
+static void load_document(Editor *e, GFile *file, gboolean allow_mount);
+
+static void admin_mounted(GObject *source, GAsyncResult *result, gpointer data) {
+    g_autoptr(GtkWindow) window = data;
+    GFile *file = G_FILE(source);
+    g_autoptr(GError) error = NULL;
+    gboolean mounted = g_file_mount_enclosing_volume_finish(file, result, &error);
+    trace_file("mount.result", file, error);
+    if (!gtk_window_get_application(window)) return;
+    Editor *e = g_object_get_data(G_OBJECT(window), "editor");
+    if (mounted || g_error_matches(error, G_IO_ERROR, G_IO_ERROR_ALREADY_MOUNTED))
+        load_document(e, file, FALSE);
+    else if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED) &&
+             !g_error_matches(error, G_IO_ERROR, G_IO_ERROR_FAILED_HANDLED))
+        error_message(e, error->message);
+}
+
 static void open_file(Editor *e, GFile *file) {
+    load_document(e, file, TRUE);
+}
+
+static void load_document(Editor *e, GFile *file, gboolean allow_mount) {
     Document *existing = file ? lookup(e, file) : NULL;
     if (existing) return focus_doc(existing);
     g_autofree char *text = NULL;
     char *etag = NULL;
     gsize length = 0;
     g_autoptr(GError) error = NULL;
-    if (file && !g_file_load_contents(file, NULL, &text, &length, &etag, &error))
-        return error_message(e, error->message);
+    if (file) {
+        trace_file("read.begin", file, NULL);
+        if (!g_file_load_contents(file, NULL, &text, &length, &etag, &error)) {
+            trace_file("read.failed", file, error);
+            // GVfs admin mounts belong to the requesting client.
+            if (allow_mount && g_file_has_uri_scheme(file, "admin") &&
+                g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NOT_MOUNTED)) {
+                g_autoptr(GMountOperation) op = gtk_mount_operation_new(e->window);
+                trace_file("mount.begin", file, NULL);
+                g_file_mount_enclosing_volume(file, G_MOUNT_MOUNT_NONE, op, NULL,
+                                              admin_mounted, g_object_ref(e->window));
+                return;
+            }
+            return error_message(e, error->message);
+        }
+        trace_file("read.ok", file, NULL);
+    }
     if (file && (length > G_MAXINT || !g_utf8_validate(text, length, NULL))) {
         g_free(etag);
         return error_message(e, "Only UTF-8 text files are supported.");
@@ -1560,6 +1621,14 @@ static void activate(GtkApplication *app) {
 }
 
 int main(int argc, char **argv) {
+    debug_files = g_strcmp0(g_getenv("COCONUT_DEBUG_FILES"), "1") == 0;
+    if (debug_files) {
+        GVfs *vfs = g_vfs_get_default();
+        g_printerr("[Coconut] flatpak=%s vfs=%s admin=%s\n",
+                   g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS) ? "yes" : "no",
+                   G_OBJECT_TYPE_NAME(vfs),
+                   g_strv_contains(g_vfs_get_supported_uri_schemes(vfs), "admin") ? "yes" : "no");
+    }
     init_languages();
     state = g_key_file_new();
     g_autofree char *dir = g_build_filename(g_get_user_config_dir(), "coconut", NULL);
