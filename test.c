@@ -264,6 +264,11 @@ static void check_appearance(GtkApplication *app, Document *first, Document *sec
     assert_style(second, "solarized-light");
     g_assert_true(g_key_file_load_from_file(state, state_path, G_KEY_FILE_NONE, NULL));
     Editor *other = new_editor(app);
+    g_assert_true(gtk_widget_has_css_class(GTK_WIDGET(other->window), "coconut-light"));
+    select_style(e, STYLE_MODE, "Dark");
+    g_assert_true(gtk_widget_has_css_class(GTK_WIDGET(other->window), "coconut-dark"));
+    g_assert_false(gtk_widget_has_css_class(GTK_WIDGET(other->window), "coconut-light"));
+    select_style(e, STYLE_MODE, "Light");
     open_file(other, NULL);
     assert_style(other->active, "solarized-light");
     select_style(other, STYLE_MODE, "Dark");
@@ -277,6 +282,7 @@ static void check_appearance(GtkApplication *app, Document *first, Document *sec
     assert_style(other->active, "solarized-light");
     g_object_set(settings, "gtk-interface-color-scheme", GTK_INTERFACE_COLOR_SCHEME_DARK, NULL);
     assert_style(second, "oblivion");
+    g_assert_true(gtk_widget_has_css_class(GTK_WIDGET(e->window), "coconut-dark"));
     gtk_settings_reset_property(settings, "gtk-interface-color-scheme");
 #endif
     gtk_window_destroy(other->window);

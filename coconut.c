@@ -315,16 +315,58 @@ static const char *choice_id(GtkDropDown *choice, guint index) {
     return gtk_string_list_get_string(ids, index);
 }
 
-static GtkSourceStyleScheme *editor_scheme(Editor *e) {
+static void init_dashboard_style(void) {
+    static gboolean initialized;
+    if (initialized) return;
+    initialized = TRUE;
+    static const char css[] =
+        ".coconut-light headerbar, .coconut-light .dashboard { background: #edf2f6; color: #172d40; }"
+        ".coconut-dark headerbar { background: #202b39; color: #f0f5fa; border-color: #435669; }"
+        "headerbar.coconut-bar button { background: transparent; color: inherit; border-color: transparent;"
+        "  box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; }"
+        "headerbar.coconut-bar button:hover, headerbar.coconut-bar button:checked {"
+        "  background: alpha(currentColor, 0.12); }"
+        ".coconut-dark .dashboard { background: #161d26; color: #f0f5fa; }"
+        ".dashboard button.preview { padding: 10px 12px 8px; border-radius: 9px;"
+        "  box-shadow: none; text-shadow: none; }"
+        ".coconut-light .preview { background: #ffffff; color: #203448; border: 1px solid #becdd9; }"
+        ".coconut-dark .preview { background: #253242; color: #eef5fc; border: 1px solid #485d70; }"
+        ".dashboard .filename { font-weight: bold; padding-top: 6px; }"
+        ".coconut-light .filename { color: #00665e; border-top: 1px solid #dfe8ef; }"
+        ".coconut-dark .filename { color: #74e6ce; border-top: 1px solid #435669; }"
+        ".coconut-light .preview:hover { background: #f0fbfa; border-color: #168378; }"
+        ".coconut-dark .preview:hover { background: #2e4252; border-color: #74e6ce; }"
+        ".dashboard .preview:focus-visible { outline: 2px solid; outline-offset: -2px; }"
+        ".coconut-light .preview:focus-visible { outline-color: #00786c; }"
+        ".coconut-dark .preview:focus-visible { outline-color: #74e6ce; }";
+    g_autoptr(GtkCssProvider) provider = gtk_css_provider_new();
+#if GTK_CHECK_VERSION(4, 12, 0)
+    gtk_css_provider_load_from_string(provider, css);
+#else
+    gtk_css_provider_load_from_data(provider, css, -1);
+#endif
+    gtk_style_context_add_provider_for_display(gdk_display_get_default(),
+        GTK_STYLE_PROVIDER(provider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+}
+
+static gboolean use_dark_style(Editor *e) {
     GtkDropDown *style = e->appearance[STYLE_MODE];
     const char *mode = choice_id(style, gtk_drop_down_get_selected(style));
-    gboolean dark = g_str_equal(mode, "Dark") || (g_str_equal(mode, "Auto") && desktop_dark());
+    return g_str_equal(mode, "Dark") || (g_str_equal(mode, "Auto") && desktop_dark());
+}
+
+static GtkSourceStyleScheme *editor_scheme(Editor *e) {
+    gboolean dark = use_dark_style(e);
     GtkDropDown *choice = e->appearance[dark ? DARK_THEME : LIGHT_THEME];
     const char *id = choice_id(choice, gtk_drop_down_get_selected(choice));
     return gtk_source_style_scheme_manager_get_scheme(gtk_source_style_scheme_manager_get_default(), id);
 }
 
 static void refresh_colors(Editor *e) {
+    gboolean dark = use_dark_style(e);
+    GtkWidget *window = GTK_WIDGET(e->window);
+    gtk_widget_remove_css_class(window, dark ? "coconut-light" : "coconut-dark");
+    gtk_widget_add_css_class(window, dark ? "coconut-dark" : "coconut-light");
     GtkSourceStyleScheme *scheme = editor_scheme(e);
     for (guint i = 0; i < e->docs->len; i++) {
         Document *doc = e->docs->pdata[i];
@@ -883,7 +925,7 @@ static GtkWidget *preview(Editor *e, Document *doc, GFile *file, gboolean opened
     gtk_button_set_child(GTK_BUTTON(b), box);
     GtkWidget *snippet = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(snippet, "monospace");
-    gtk_widget_add_css_class(snippet, "dim-label");
+    gtk_widget_add_css_class(b, "preview");
     for (int i = 0; i < PREVIEW_LINES; i++) {
         GtkWidget *line = gtk_label_new("");
         gtk_label_set_single_line_mode(GTK_LABEL(line), TRUE);
@@ -901,6 +943,7 @@ static GtkWidget *preview(Editor *e, Document *doc, GFile *file, gboolean opened
     }
     gtk_box_append(GTK_BOX(box), snippet);
     GtkWidget *heading = gtk_label_new(caption);
+    gtk_widget_add_css_class(heading, "filename");
     gtk_label_set_single_line_mode(GTK_LABEL(heading), TRUE);
     gtk_label_set_max_width_chars(GTK_LABEL(heading), PREVIEW_CHARS);
     gtk_label_set_ellipsize(GTK_LABEL(heading), PANGO_ELLIPSIZE_MIDDLE);
@@ -932,7 +975,6 @@ static void home(Editor *e) {
         gtk_box_remove(GTK_BOX(e->dashboard), gtk_widget_get_first_child(e->dashboard));
     GtkWidget *hint = gtk_label_new("Right click or maintain control to open a file in the same window");
     gtk_label_set_wrap(GTK_LABEL(hint), TRUE);
-    gtk_widget_add_css_class(hint, "dim-label");
     gtk_box_append(GTK_BOX(e->dashboard), hint);
     if (e->docs->len) {
         GtkWidget *opened = section(e->dashboard, "Opened");
@@ -1226,6 +1268,7 @@ static void app_action(GtkButton *b, gpointer data) {
 }
 
 static Editor *new_editor(GtkApplication *app) {
+    init_dashboard_style();
     Editor *e = g_new0(Editor, 1);
     e->docs = g_ptr_array_new();
     e->cards = g_ptr_array_new();
@@ -1236,6 +1279,7 @@ static Editor *new_editor(GtkApplication *app) {
     gtk_window_set_title(e->window, "Coconut");
     gtk_window_set_default_size(e->window, 1280, 720);
     GtkWidget *bar = gtk_header_bar_new();
+    gtk_widget_add_css_class(bar, "coconut-bar");
     gtk_window_set_titlebar(e->window, bar);
     e->back = gtk_button_new_from_icon_name("go-previous-symbolic");
     gtk_widget_add_css_class(e->back, "flat");
@@ -1275,6 +1319,7 @@ static Editor *new_editor(GtkApplication *app) {
     gtk_widget_set_vexpand(GTK_WIDGET(e->stack), TRUE);
     gtk_box_append(GTK_BOX(root), GTK_WIDGET(e->stack));
     GtkWidget *page = gtk_scrolled_window_new();
+    gtk_widget_add_css_class(page, "dashboard");
     e->dashboard = gtk_box_new(GTK_ORIENTATION_VERTICAL, 32);
     gtk_widget_set_margin_top(e->dashboard, 24);
     gtk_widget_set_margin_start(e->dashboard, 24);
@@ -1293,6 +1338,7 @@ static Editor *new_editor(GtkApplication *app) {
     g_signal_connect(keyboard, "key-pressed", G_CALLBACK(keys), e);
     gtk_widget_add_controller(GTK_WIDGET(e->window), keyboard);
     g_signal_connect(e->window, "close-request", G_CALLBACK(close_window), e);
+    refresh_colors(e);
     home(e);
     gtk_window_present(e->window);
     return e;
