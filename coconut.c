@@ -87,7 +87,7 @@ static char *name_of(Document *doc) {
 static void title(Document *doc) {
     g_autofree char *name = name_of(doc);
     g_autofree char *label = g_strconcat(gtk_text_buffer_get_modified(doc->buffer) ? "• " : "", name, NULL);
-    gtk_label_set_text(GTK_LABEL(gtk_button_get_child(GTK_BUTTON(doc->title))), label);
+    gtk_label_set_text(GTK_LABEL(gtk_menu_button_get_child(GTK_MENU_BUTTON(doc->title))), label);
 }
 
 static void init_languages(void) {
@@ -358,11 +358,12 @@ static void init_dashboard_style(void) {
         ".coconut-dark headerbar { background: #202b39; color: #f0f5fa; border-color: #435669; }"
         "headerbar.coconut-bar button { background: transparent; color: inherit; border-color: transparent;"
         "  box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; }"
+        "headerbar.coconut-bar popover button:disabled { opacity: 0.45; }"
         "headerbar.coconut-bar button:hover, headerbar.coconut-bar button:checked {"
         "  background: alpha(currentColor, 0.12); }"
         ".coconut-dark .dashboard { background: #161d26; color: #f0f5fa; }"
-        "headerbar.coconut-bar button.current-file { font-weight: bold; }"
-        "headerbar.coconut-bar button.current-file:not(:only-child) { background: alpha(currentColor, 0.1); }"
+        "headerbar.coconut-bar menubutton.current-file > button { font-weight: bold; }"
+        "headerbar.coconut-bar menubutton.current-file:not(:only-child) > button { background: alpha(currentColor, 0.1); }"
         ".dashboard button.preview { padding: 10px 12px 8px; border-radius: 9px;"
         "  box-shadow: none; text-shadow: none; }"
         ".coconut-light .preview { background: #ffffff; color: #203448; border: 1px solid #becdd9; }"
@@ -822,20 +823,18 @@ static void shortcuts(Editor *e) {
 
 static void run_action(GtkButton *b, gpointer data) {
     const FileAction *action = data;
-    GtkWindow *dialog = GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(b)));
-    Document *doc = g_object_get_data(G_OBJECT(dialog), "document");
-    Editor *e = doc->owner;
-    gtk_window_destroy(dialog);
-    if (g_ptr_array_find(e->docs, doc, NULL)) action->run(doc);
+    GtkWidget *popup = gtk_widget_get_ancestor(GTK_WIDGET(b), GTK_TYPE_POPOVER);
+    Document *doc = g_object_get_data(G_OBJECT(popup), "document");
+    gtk_popover_popdown(GTK_POPOVER(popup));
+    focus_doc(doc);
+    action->run(doc);
 }
 
-static void file_actions(Document *doc) {
+static void file_actions(GtkPopover *popup, Document *doc) {
     Editor *e = doc->owner;
-    focus_doc(doc);
-    g_autofree char *name = name_of(doc);
-    GtkWidget *box = panel(e, name);
-    GtkWindow *dialog = GTK_WINDOW(gtk_widget_get_root(box));
-    g_object_set_data(G_OBJECT(dialog), "document", doc);
+    activate_title(doc);
+    reveal_column(doc);
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     for (guint i = 0; i < G_N_ELEMENTS(actions); i++) {
         const FileAction *a = &actions[i];
         const char *label = a->run == toggle_star && favourite(doc)
@@ -848,7 +847,7 @@ static void file_actions(Document *doc) {
         g_signal_connect(b, "clicked", G_CALLBACK(run_action), (gpointer)a);
         gtk_box_append(GTK_BOX(box), b);
     }
-    gtk_window_present(dialog);
+    gtk_popover_set_child(popup, box);
 }
 
 static GtkWidget *menu(GtkWidget *contents) {
@@ -917,10 +916,13 @@ static void open_file(Editor *e, GFile *file) {
     gtk_widget_set_hexpand(doc->column, TRUE);
     gtk_box_append(GTK_BOX(e->columns), doc->column);
     GtkWidget *body = column_content(doc);
-    doc->title = button("", G_CALLBACK(file_actions), doc);
+    doc->title = menu(NULL);
+    GtkPopover *popup = gtk_menu_button_get_popover(GTK_MENU_BUTTON(doc->title));
+    g_object_set_data(G_OBJECT(popup), "document", doc);
+    g_signal_connect(popup, "show", G_CALLBACK(file_actions), doc);
     GtkWidget *label = gtk_label_new(NULL);
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_MIDDLE);
-    gtk_button_set_child(GTK_BUTTON(doc->title), label);
+    gtk_menu_button_set_child(GTK_MENU_BUTTON(doc->title), label);
     gtk_label_set_max_width_chars(GTK_LABEL(label), 32);
     gtk_box_append(GTK_BOX(e->titles), doc->title);
     gtk_widget_add_css_class(doc->title, "flat");
