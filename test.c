@@ -240,11 +240,31 @@ static void check_multiple(Editor *editor) {
 }
 
 static void select_style(Editor *editor, guint field, const char *id) {
-    GtkDropDown *choice = editor->appearance[field];
-    guint count = g_list_model_get_n_items(gtk_drop_down_get_model(choice));
-    for (guint i = 0; i < count; i++) {
-        if (g_str_equal(choice_id(choice, i), id)) {
-            gtk_drop_down_set_selected(choice, i);
+    if (field == STYLE_MODE) {
+        for (guint i = 0; i < G_N_ELEMENTS(modes); i++) {
+            if (!g_str_equal(modes[i], id)) continue;
+            gtk_toggle_button_set_active(editor->modes[i], TRUE);
+            for (guint j = 0; j < G_N_ELEMENTS(modes); j++)
+                g_assert_cmpint(gtk_toggle_button_get_active(editor->modes[j]), ==, i == j);
+            return;
+        }
+        g_error("Missing mode %s", id);
+    }
+    GtkWindow *dialog = theme_preferences(editor);
+    GtkStack *stack = GTK_STACK(gtk_widget_get_last_child(gtk_window_get_child(dialog)));
+    gtk_stack_set_visible_child_name(stack, style_keys[field]);
+    GtkWidget *viewport = gtk_scrolled_window_get_child(GTK_SCROLLED_WINDOW(gtk_stack_get_visible_child(stack)));
+    GtkWidget *grid = gtk_viewport_get_child(GTK_VIEWPORT(viewport));
+    for (GtkWidget *child = gtk_widget_get_first_child(grid); child; child = gtk_widget_get_next_sibling(child)) {
+        GtkWidget *card = gtk_flow_box_child_get_child(GTK_FLOW_BOX_CHILD(child));
+        GtkWidget *preview = gtk_button_get_child(GTK_BUTTON(card));
+        GtkTextView *view = GTK_TEXT_VIEW(gtk_widget_get_first_child(preview));
+        GtkSourceBuffer *buffer = GTK_SOURCE_BUFFER(gtk_text_view_get_buffer(view));
+        GtkSourceStyleScheme *scheme = gtk_source_buffer_get_style_scheme(buffer);
+        if (g_str_equal(gtk_source_style_scheme_get_id(scheme), id)) {
+            g_signal_emit_by_name(card, "clicked");
+            g_assert_true(gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(card)));
+            gtk_window_destroy(dialog);
             return;
         }
     }
