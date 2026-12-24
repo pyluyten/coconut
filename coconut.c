@@ -14,7 +14,7 @@ typedef struct {
     char *etag;
     int width, drag_width;
     GtkTextBuffer *buffer;
-    GtkWidget *column, *view, *title, *content, *minimap;
+    GtkWidget *column, *view, *title, *content, *minimap, *grip;
 } Document;
 
 struct Editor {
@@ -492,9 +492,16 @@ static void configure(Document *doc) {
         gtk_box_remove(GTK_BOX(doc->content), doc->minimap);
         doc->minimap = NULL;
     }
-    gboolean fill = e->docs->len == 1 && !doc->width;
-    gtk_widget_set_hexpand(doc->column, fill);
-    gtk_widget_set_size_request(doc->column, fill ? -1 : (doc->width ? doc->width : 600), -1);
+}
+
+static void layout_columns(Editor *e) {
+    gboolean single = e->docs->len == 1;
+    for (guint i = 0; i < e->docs->len; i++) {
+        Document *doc = e->docs->pdata[i];
+        gtk_widget_set_visible(doc->grip, !single);
+        gtk_widget_set_hexpand(doc->column, i + 1 == e->docs->len);
+        gtk_widget_set_size_request(doc->column, single ? -1 : (doc->width ? doc->width : 600), -1);
+    }
 }
 
 // The new column allocation is available on the frame after the resize.
@@ -516,10 +523,12 @@ static gboolean follow_edge(GtkWidget *column, GdkFrameClock *clock, gpointer da
 
 static void resize_column(Document *doc, int delta) {
     Editor *e = doc->owner;
-    int width = doc->width;
-    if (!width && e->docs->len == 1) width = gtk_widget_get_width(doc->column);
-    doc->width = CLAMP((width ? width : 600) + delta, 360, 3000);
-    configure(doc);
+    if (e->docs->len < 2) return;
+    int width = doc->width ? doc->width : 600;
+    // Include spare space when widening the last column.
+    if (delta > 0) width = MAX(width, gtk_widget_get_width(doc->column));
+    doc->width = CLAMP(width + delta, 360, 3000);
+    layout_columns(e);
     focus_doc(doc);
     if (delta > 0) gtk_widget_add_tick_callback(doc->column, follow_edge, NULL, NULL);
 }
@@ -551,7 +560,7 @@ static void unlink_doc(Document *doc) {
     gtk_box_remove(GTK_BOX(e->columns), doc->column);
     e->active = NULL;
     if (!e->docs->len) return home(e);
-    configure(e->docs->pdata[0]);
+    layout_columns(e);
     focus_doc(next ? next : e->docs->pdata[MIN(index, e->docs->len - 1)]);
 }
 
@@ -582,7 +591,7 @@ static gboolean move_column(Document *doc, Editor *target) {
     g_object_unref(doc->title);
     gtk_box_append(GTK_BOX(target->columns), doc->column);
     g_object_unref(doc->column);
-    configure(target->docs->pdata[0]);
+    layout_columns(target);
     configure(doc);
     focus_doc(doc);
     return TRUE;
@@ -739,7 +748,8 @@ static void file_actions(Document *doc) {
             ? "★ Remove from favourites" : a->label;
         GtkWidget *b = gtk_button_new();
         gtk_button_set_child(GTK_BUTTON(b), action_row(label, a->shortcut));
-        if (!doc->file && (a->run == toggle_star || a->run == open_with || a->run == show_folder))
+        if ((e->docs->len == 1 && (a->run == narrow || a->run == widen)) ||
+            (!doc->file && (a->run == toggle_star || a->run == open_with || a->run == show_folder)))
             gtk_widget_set_sensitive(b, FALSE);
         g_signal_connect(b, "clicked", G_CALLBACK(run_action), (gpointer)a);
         gtk_box_append(GTK_BOX(box), b);
@@ -756,13 +766,15 @@ static GtkWidget *menu(GtkWidget *contents) {
 }
 
 static void drag_begin(GtkGestureDrag *gesture, double x, double y, Document *doc) {
+    if (doc->owner->docs->len < 2) return;
     focus_doc(doc);
     doc->drag_width = gtk_widget_get_width(doc->column);
 }
 
 static void drag_update(GtkGestureDrag *gesture, double dx, double dy, Document *doc) {
+    if (doc->owner->docs->len < 2) return;
     doc->width = CLAMP(doc->drag_width + (int)dx, 360, 3000);
-    configure(doc);
+    layout_columns(doc->owner);
 }
 
 static GtkWidget *column_content(Document *doc) {
@@ -770,6 +782,7 @@ static GtkWidget *column_content(Document *doc) {
     gtk_widget_set_hexpand(body, TRUE);
     gtk_box_append(GTK_BOX(doc->column), body);
     GtkWidget *grip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    doc->grip = grip;
     gtk_widget_set_hexpand(grip, FALSE);
     gtk_widget_set_size_request(grip, 10, -1);
     gtk_widget_set_cursor_from_name(grip, "col-resize");
@@ -844,7 +857,7 @@ static void open_file(Editor *e, GFile *file) {
     g_signal_connect_swapped(focus, "enter", G_CALLBACK(activate_title), doc);
     gtk_widget_add_controller(doc->view, focus);
     identify(doc);
-    configure(e->docs->pdata[0]);
+    layout_columns(e);
     configure(doc);
     focus_doc(doc);
 }
@@ -1213,12 +1226,12 @@ static gboolean keys(GtkEventControllerKey *controller, guint key, guint code,
     case GDK_KEY_plus:
     case GDK_KEY_equal:
     case GDK_KEY_KP_Add:
-        if (!editing) return FALSE;
+        if (!editing || e->docs->len < 2) return FALSE;
         widen(e->active);
         break;
     case GDK_KEY_minus:
     case GDK_KEY_KP_Subtract:
-        if (!editing) return FALSE;
+        if (!editing || e->docs->len < 2) return FALSE;
         narrow(e->active);
         break;
     case GDK_KEY_n:
@@ -1254,6 +1267,7 @@ static gboolean keys(GtkEventControllerKey *controller, guint key, guint code,
                                         before ? before->title : NULL);
             gtk_box_reorder_child_after(GTK_BOX(e->columns), moving->column,
                                         before ? before->column : NULL);
+            layout_columns(e);
         }
         focus_doc(e->docs->pdata[target]);
         break;
