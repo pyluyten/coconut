@@ -19,7 +19,8 @@ typedef struct {
 
 struct Editor {
     GtkWindow *window;
-    GtkStack *stack;
+    GtkStack *stack, *header;
+    GtkWidget *titles, *title_scroll;
     GtkWidget *dashboard, *columns, *scroll, *back;
     GPtrArray *docs;
     GPtrArray *cards; // Non-owning, in dashboard reading order.
@@ -263,11 +264,35 @@ static gboolean reveal_after_layout(GtkWidget *column, GdkFrameClock *clock, gpo
     return G_SOURCE_REMOVE;
 }
 
+static gboolean reveal_title(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
+    Editor *e = data;
+    if (!e->active || gtk_stack_get_visible_child(e->header) != widget)
+        return G_SOURCE_REMOVE;
+    GtkWidget *title = e->active->title;
+    if (!gtk_widget_get_width(title)) return G_SOURCE_CONTINUE;
+    graphene_rect_t bounds;
+    if (gtk_widget_compute_bounds(title, e->titles, &bounds)) {
+        GtkAdjustment *adj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(widget));
+        gtk_adjustment_clamp_page(adj, bounds.origin.x, bounds.origin.x + bounds.size.width);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void activate_title(Document *doc) {
+    Editor *e = doc->owner;
+    if (e->active && e->active != doc)
+        gtk_widget_remove_css_class(e->active->title, "current-file");
+    e->active = doc;
+    gtk_widget_add_css_class(doc->title, "current-file");
+    gtk_stack_set_visible_child(e->header, e->title_scroll);
+    gtk_widget_add_tick_callback(e->title_scroll, reveal_title, e, NULL);
+}
+
 static void focus_doc(Document *doc) {
     Editor *e = doc->owner;
     gboolean opening = gtk_stack_get_visible_child(e->stack) != e->scroll ||
                        !gtk_widget_get_mapped(doc->column) || !gtk_widget_get_width(doc->column);
-    e->active = doc;
+    activate_title(doc);
     gtk_stack_set_visible_child(e->stack, e->scroll);
     gtk_widget_set_visible(e->back, TRUE);
     gtk_widget_grab_focus(doc->view);
@@ -327,6 +352,8 @@ static void init_dashboard_style(void) {
         "headerbar.coconut-bar button:hover, headerbar.coconut-bar button:checked {"
         "  background: alpha(currentColor, 0.12); }"
         ".coconut-dark .dashboard { background: #161d26; color: #f0f5fa; }"
+        "headerbar.coconut-bar button.current-file { font-weight: bold; }"
+        "headerbar.coconut-bar button.current-file:not(:only-child) { background: alpha(currentColor, 0.1); }"
         ".dashboard button.preview { padding: 10px 12px 8px; border-radius: 9px;"
         "  box-shadow: none; text-shadow: none; }"
         ".coconut-light .preview { background: #ffffff; color: #203448; border: 1px solid #becdd9; }"
@@ -520,6 +547,7 @@ static void unlink_doc(Document *doc) {
     if (!g_ptr_array_find(e->docs, doc, &index)) return;
     Document *next = e->active == doc ? NULL : e->active;
     g_ptr_array_remove_index(e->docs, index);
+    gtk_box_remove(GTK_BOX(e->titles), doc->title);
     gtk_box_remove(GTK_BOX(e->columns), doc->column);
     e->active = NULL;
     if (!e->docs->len) return home(e);
@@ -545,10 +573,13 @@ static gboolean move_column(Document *doc, Editor *target) {
     }
 
     // Reparent the existing view to preserve unsaved text, selection and undo.
+    g_object_ref(doc->title);
     g_object_ref(doc->column);
     unlink_doc(doc);
     doc->owner = target;
     g_ptr_array_add(target->docs, doc);
+    gtk_box_append(GTK_BOX(target->titles), doc->title);
+    g_object_unref(doc->title);
     gtk_box_append(GTK_BOX(target->columns), doc->column);
     g_object_unref(doc->column);
     configure(target->docs->pdata[0]);
@@ -724,11 +755,6 @@ static GtkWidget *menu(GtkWidget *contents) {
     return b;
 }
 
-static void entered(Document *doc) {
-    Editor *e = doc->owner;
-    e->active = doc;
-}
-
 static void drag_begin(GtkGestureDrag *gesture, double x, double y, Document *doc) {
     focus_doc(doc);
     doc->drag_width = gtk_widget_get_width(doc->column);
@@ -784,13 +810,12 @@ static void open_file(Editor *e, GFile *file) {
     gtk_widget_set_hexpand(doc->column, TRUE);
     gtk_box_append(GTK_BOX(e->columns), doc->column);
     GtkWidget *body = column_content(doc);
-    GtkWidget *bar = gtk_center_box_new();
-    gtk_box_append(GTK_BOX(body), bar);
     doc->title = button("", G_CALLBACK(file_actions), doc);
     GtkWidget *label = gtk_label_new(NULL);
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_MIDDLE);
     gtk_button_set_child(GTK_BUTTON(doc->title), label);
-    gtk_center_box_set_center_widget(GTK_CENTER_BOX(bar), doc->title);
+    gtk_label_set_max_width_chars(GTK_LABEL(label), 32);
+    gtk_box_append(GTK_BOX(e->titles), doc->title);
     gtk_widget_add_css_class(doc->title, "flat");
     enable_drag(doc->title, NULL, doc);
 
@@ -816,7 +841,7 @@ static void open_file(Editor *e, GFile *file) {
     gtk_text_buffer_set_modified(doc->buffer, FALSE);
     g_signal_connect_swapped(doc->buffer, "modified-changed", G_CALLBACK(title), doc);
     GtkEventController *focus = gtk_event_controller_focus_new();
-    g_signal_connect_swapped(focus, "enter", G_CALLBACK(entered), doc);
+    g_signal_connect_swapped(focus, "enter", G_CALLBACK(activate_title), doc);
     gtk_widget_add_controller(doc->view, focus);
     identify(doc);
     configure(e->docs->pdata[0]);
@@ -1004,6 +1029,7 @@ static void home(Editor *e) {
         if (!count) gtk_box_append(GTK_BOX(box), gtk_label_new("—"));
     }
     gtk_stack_set_visible_child_name(e->stack, "home");
+    gtk_stack_set_visible_child_name(e->header, "home");
     gtk_widget_set_visible(e->back, FALSE);
     if (e->cards->len) select_card(e, 0);
 }
@@ -1049,7 +1075,7 @@ static void find_match(Editor *e, gboolean backward, gboolean incremental) {
             ? gtk_text_iter_backward_search(&from, needle, flags, &left, &to, NULL)
             : gtk_text_iter_forward_search(&from, needle, flags, &left, &to, NULL);
         if (!found) continue;
-        e->active = doc;
+        activate_title(doc);
         multiple_exit(GTK_TEXT_VIEW(doc->view));
         markup_reveal(doc->buffer, &left);
         gtk_text_buffer_select_range(doc->buffer, &to, &left);
@@ -1224,6 +1250,8 @@ static gboolean keys(GtkEventControllerKey *controller, guint key, guint code,
             Document *moving = g_ptr_array_remove_index(e->docs, index);
             g_ptr_array_insert(e->docs, target, moving);
             Document *before = target ? e->docs->pdata[target - 1] : NULL;
+            gtk_box_reorder_child_after(GTK_BOX(e->titles), moving->title,
+                                        before ? before->title : NULL);
             gtk_box_reorder_child_after(GTK_BOX(e->columns), moving->column,
                                         before ? before->column : NULL);
         }
@@ -1281,6 +1309,20 @@ static Editor *new_editor(GtkApplication *app) {
     GtkWidget *bar = gtk_header_bar_new();
     gtk_widget_add_css_class(bar, "coconut-bar");
     gtk_window_set_titlebar(e->window, bar);
+    e->header = GTK_STACK(gtk_stack_new());
+    GtkWidget *name = gtk_label_new("Coconut");
+    gtk_widget_add_css_class(name, "title");
+    gtk_stack_add_named(e->header, name, "home");
+    e->titles = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    e->title_scroll = gtk_scrolled_window_new();
+    GtkScrolledWindow *titles = GTK_SCROLLED_WINDOW(e->title_scroll);
+    gtk_scrolled_window_set_policy(titles, GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+    gtk_scrolled_window_set_propagate_natural_width(titles, TRUE);
+    gtk_scrolled_window_set_child(titles, e->titles);
+    gtk_scrollable_set_hscroll_policy(GTK_SCROLLABLE(gtk_scrolled_window_get_child(titles)),
+                                      GTK_SCROLL_NATURAL);
+    gtk_stack_add_named(e->header, e->title_scroll, "documents");
+    gtk_header_bar_set_title_widget(GTK_HEADER_BAR(bar), GTK_WIDGET(e->header));
     e->back = gtk_button_new_from_icon_name("go-previous-symbolic");
     gtk_widget_add_css_class(e->back, "flat");
     gtk_widget_set_tooltip_text(e->back, "Back to dashboard");

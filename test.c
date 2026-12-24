@@ -184,7 +184,7 @@ static void check_multiple(Editor *editor) {
     Document *doc = editor->active;
     GtkTextBuffer *buffer = doc->buffer;
     GtkWidget *body = gtk_widget_get_first_child(doc->column);
-    GtkWidget *banner = gtk_widget_get_next_sibling(gtk_widget_get_first_child(body));
+    GtkWidget *banner = gtk_widget_get_first_child(body);
     g_assert_true(contains_label(banner, "MULTIPLE MODE"));
     g_assert_false(gtk_widget_get_visible(banner));
     gtk_text_buffer_set_text(buffer, "abc\nx\nété\n", -1);
@@ -432,6 +432,9 @@ int main(void) {
     shortcut(GDK_KEY_Page_Up, TRUE);
     g_assert_true(e->active == second && e->docs->pdata[0] == second);
     g_assert_true(gtk_widget_get_first_child(e->columns) == second->column);
+    g_assert_true(gtk_widget_get_first_child(e->titles) == second->title);
+    g_assert_true(gtk_widget_has_css_class(second->title, "current-file"));
+    g_assert_false(gtk_widget_has_css_class(first->title, "current-file"));
     shortcut(GDK_KEY_Page_Down, TRUE);
     g_assert_true(e->active == second && e->docs->pdata[1] == second);
     g_assert_true(gtk_widget_get_last_child(e->columns) == second->column);
@@ -471,6 +474,8 @@ int main(void) {
     g_assert_true(other != e && other->active == second);
     g_assert_null(e->active);
     g_assert_true(gtk_widget_get_root(second->view) == GTK_ROOT(other->window));
+    g_assert_true(gtk_widget_get_parent(second->title) == other->titles);
+    g_assert_cmpstr(gtk_stack_get_visible_child_name(e->header), ==, "home");
     g_autoptr(GdkContentProvider) provider = column_data(NULL, 0, 0, second);
     GValue column = G_VALUE_INIT;
     g_value_init(&column, GTK_TYPE_WIDGET);
