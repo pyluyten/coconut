@@ -438,7 +438,7 @@ int main(void) {
     g_assert_true(contains_label(card, "Five"));
     g_assert_false(contains_label(card, "Six"));
     g_object_unref(card);
-    g_assert_true(gtk_widget_has_css_class(second->title, "flat"));
+    g_assert_true(gtk_widget_has_css_class(second->title, "file-title"));
     shortcut(GDK_KEY_f, FALSE);
     gtk_editable_set_text(GTK_EDITABLE(e->query), "été");
     GtkTextIter left, right;

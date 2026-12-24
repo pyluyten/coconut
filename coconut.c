@@ -347,7 +347,7 @@ static void init_dashboard_style(void) {
         "button.theme-card:checked { border-color: #429aff; background: alpha(#429aff, 0.12); }"
         "headerbar.coconut-bar button.mode { min-width: 44px; min-height: 44px; padding: 0;"
         " border-radius: 50%; border: 2px solid alpha(currentColor, 0.18); }"
-        "headerbar.coconut-bar button.mode.Auto { background: linear-gradient(135deg, white 50%, #202020 50%); }"
+        "headerbar.coconut-bar button.mode.Auto { background: transparent; }"
         "headerbar.coconut-bar button.mode.Light { background: white; }"
         "headerbar.coconut-bar button.mode.Dark { background: #202020; }"
         "headerbar.coconut-bar button.mode:hover { border-color: #88bfff; }"
@@ -369,8 +369,15 @@ static void init_dashboard_style(void) {
         "headerbar.coconut-bar button:hover, headerbar.coconut-bar button:checked {"
         "  background: alpha(currentColor, 0.12); }"
         ".coconut-dark .dashboard { background: #161d26; color: #f0f5fa; }"
+        "headerbar.coconut-bar menubutton.file-title > button { background: alpha(currentColor, 0.055);"
+        "  border: 1px solid alpha(currentColor, 0.13); border-radius: 7px;"
+        "  box-shadow: 0 1px 2px alpha(black, 0.09); }"
         "headerbar.coconut-bar menubutton.current-file > button { font-weight: bold; }"
         "headerbar.coconut-bar menubutton.current-file:not(:only-child) > button { background: alpha(currentColor, 0.1); }"
+        "headerbar.coconut-bar menubutton.file-title > button:hover { background: alpha(currentColor, 0.15);"
+        "  border-color: alpha(currentColor, 0.26); }"
+        "headerbar.coconut-bar menubutton.file-title > button:checked { background: alpha(currentColor, 0.2);"
+        "  box-shadow: none; }"
         ".dashboard button.preview { padding: 10px 12px 8px; border-radius: 9px;"
         "  box-shadow: none; text-shadow: none; }"
         ".coconut-light .preview { background: #ffffff; color: #203448; border: 1px solid #becdd9; }"
@@ -457,6 +464,17 @@ static void mode_changed(GtkToggleButton *button, Editor *e) {
         if (button == e->modes[i]) save_appearance(e, STYLE_MODE, i, modes[i]);
 }
 
+static void draw_auto_style(GtkDrawingArea *area, cairo_t *cr, int width, int height, gpointer data) {
+    double radius = MIN(width, height) / 2.0;
+    cairo_translate(cr, width / 2.0, height / 2.0);
+    cairo_arc(cr, 0, 0, radius, 0, 2 * G_PI);
+    cairo_set_source_rgb(cr, 0.125, 0.125, 0.125);
+    cairo_fill(cr);
+    cairo_arc(cr, 0, 0, radius, 0.75 * G_PI, 1.75 * G_PI);
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    cairo_fill(cr);
+}
+
 static void style_buttons(Editor *e, GtkWidget *box) {
     GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_box_set_homogeneous(GTK_BOX(row), TRUE);
@@ -476,7 +494,16 @@ static void style_buttons(Editor *e, GtkWidget *box) {
         gtk_image_set_pixel_size(GTK_IMAGE(check), 12);
         gtk_widget_set_halign(check, GTK_ALIGN_END);
         gtk_widget_set_valign(check, GTK_ALIGN_END);
-        gtk_button_set_child(GTK_BUTTON(button), check);
+        if (g_str_equal(modes[i], "Auto")) {
+            GtkWidget *overlay = gtk_overlay_new();
+            GtkWidget *disc = gtk_drawing_area_new();
+            gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(disc), draw_auto_style, NULL, NULL);
+            gtk_overlay_set_child(GTK_OVERLAY(overlay), disc);
+            gtk_overlay_add_overlay(GTK_OVERLAY(overlay), check);
+            gtk_button_set_child(GTK_BUTTON(button), overlay);
+        } else {
+            gtk_button_set_child(GTK_BUTTON(button), check);
+        }
         gtk_box_append(GTK_BOX(row), button);
     }
     gtk_toggle_button_set_active(e->modes[selected], TRUE);
@@ -942,7 +969,7 @@ static void open_file(Editor *e, GFile *file) {
     gtk_menu_button_set_child(GTK_MENU_BUTTON(doc->title), label);
     gtk_label_set_max_width_chars(GTK_LABEL(label), 32);
     gtk_box_append(GTK_BOX(e->titles), doc->title);
-    gtk_widget_add_css_class(doc->title, "flat");
+    gtk_widget_add_css_class(doc->title, "file-title");
     enable_drag(doc->title, NULL, doc);
 
     GtkWidget *pane = gtk_scrolled_window_new();
