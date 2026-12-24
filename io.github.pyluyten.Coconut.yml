@@ -8,6 +8,7 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
+  - --filesystem=host
 rename-desktop-file: coconut.desktop
 modules:
   - name: coconut
