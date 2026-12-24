@@ -541,6 +541,7 @@ static void style_buttons(Editor *e, GtkWidget *box) {
     gtk_box_append(GTK_BOX(box), row);
 }
 
+enum { APP_NEW, APP_OPEN, APP_ADMIN, APP_SHORTCUTS, APP_THEMES };
 static void app_action(GtkButton *b, gpointer data);
 
 static void appearance_options(Editor *e, GtkWidget *box) {
@@ -548,7 +549,7 @@ static void appearance_options(Editor *e, GtkWidget *box) {
     style_buttons(e, box);
     GtkWidget *themes = gtk_button_new_with_label("Theme Preferences…");
     g_object_set_data(G_OBJECT(themes), "editor", e);
-    g_signal_connect(themes, "clicked", G_CALLBACK(app_action), GUINT_TO_POINTER(3));
+    g_signal_connect(themes, "clicked", G_CALLBACK(app_action), GUINT_TO_POINTER(APP_THEMES));
     gtk_box_append(GTK_BOX(box), themes);
     GtkSettings *settings = gtk_settings_get_default();
     const char *signals[] = {"notify::gtk-accent-color", "notify::gtk-interface-color-scheme", "notify::gtk-theme-name",
@@ -1513,15 +1514,56 @@ static gboolean close_window(GtkWindow *w, Editor *e) {
     return FALSE;
 }
 
+static char *admin_uri(const char *path) {
+    if (!g_path_is_absolute(path)) return NULL;
+    g_autofree char *escaped = g_uri_escape_string(path, "/", FALSE);
+    return g_strconcat("admin://", escaped, NULL);
+}
+
+static void submit_admin_path(GtkEntry *entry, Editor *e) {
+    GtkWindow *dialog = GTK_WINDOW(gtk_widget_get_root(GTK_WIDGET(entry)));
+    g_autofree char *uri = admin_uri(gtk_editable_get_text(GTK_EDITABLE(entry)));
+    if (!uri) {
+        gtk_widget_add_css_class(GTK_WIDGET(entry), "error");
+        gtk_widget_grab_focus(GTK_WIDGET(entry));
+        return;
+    }
+    g_autoptr(GFile) file = g_file_new_for_uri(uri);
+    gtk_window_destroy(dialog);
+    open_from_editor(e, file);
+}
+
+static void choose_admin_file(Editor *e) {
+    GtkWidget *box = panel(e, "Open as Administrator");
+    GtkWindow *dialog = GTK_WINDOW(gtk_widget_get_root(box));
+    GtkWidget *entry = gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry), "/etc/hosts");
+    gtk_editable_set_width_chars(GTK_EDITABLE(entry), 42);
+    GtkWidget *label = gtk_label_new_with_mnemonic("Absolute file _path");
+    gtk_label_set_mnemonic_widget(GTK_LABEL(label), entry);
+    gtk_widget_set_halign(label, GTK_ALIGN_START);
+    GtkWidget *open = gtk_button_new_with_label("Open");
+    gtk_widget_set_halign(open, GTK_ALIGN_END);
+    gtk_widget_add_css_class(open, "suggested-action");
+    gtk_box_append(GTK_BOX(box), label);
+    gtk_box_append(GTK_BOX(box), entry);
+    gtk_box_append(GTK_BOX(box), open);
+
+    g_signal_connect_swapped(open, "clicked", G_CALLBACK(gtk_widget_activate), entry);
+    g_signal_connect(entry, "activate", G_CALLBACK(submit_admin_path), e);
+    gtk_window_present(dialog);
+}
+
 static void app_action(GtkButton *b, gpointer data) {
     Editor *e = g_object_get_data(G_OBJECT(b), "editor");
     GtkWidget *popup = gtk_widget_get_ancestor(GTK_WIDGET(b), GTK_TYPE_POPOVER);
     gtk_popover_popdown(GTK_POPOVER(popup));
     switch (GPOINTER_TO_INT(data)) {
-    case 0: open_file(e, NULL); break;
-    case 1: choose_file(e); break;
-    case 2: shortcuts(e); break;
-    case 3: theme_preferences(e); break;
+    case APP_NEW: open_file(e, NULL); break;
+    case APP_OPEN: choose_file(e); break;
+    case APP_ADMIN: choose_admin_file(e); break;
+    case APP_SHORTCUTS: shortcuts(e); break;
+    case APP_THEMES: theme_preferences(e); break;
     }
 }
 
@@ -1561,9 +1603,11 @@ static Editor *new_editor(GtkApplication *app) {
     g_signal_connect_swapped(e->back, "clicked", G_CALLBACK(home), e);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), e->back);
     GtkWidget *options = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    const char *labels[] = {"New", "Open…", "Keyboard Shortcuts"};
-    const char *hints[] = {"Ctrl+T", "Ctrl+O", "F1"};
+    const char *labels[] = {"New", "Open…", "Open as Administrator…", "Keyboard Shortcuts"};
+    const char *hints[] = {"Ctrl+T", "Ctrl+O", "", "F1"};
     for (guint i = 0; i < G_N_ELEMENTS(labels); i++) {
+        if (i == APP_ADMIN && !g_strv_contains(g_vfs_get_supported_uri_schemes(g_vfs_get_default()), "admin"))
+            continue;
         GtkWidget *b = gtk_button_new();
         gtk_button_set_child(GTK_BUTTON(b), action_row(labels[i], hints[i]));
         g_object_set_data(G_OBJECT(b), "editor", e);

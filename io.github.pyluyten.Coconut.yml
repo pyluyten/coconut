@@ -9,6 +9,8 @@ finish-args:
   - --socket=fallback-x11
   - --device=dri
   - --filesystem=host
+  - --talk-name=org.gtk.vfs.*
+  - --filesystem=xdg-run/gvfsd
 rename-desktop-file: coconut.desktop
 modules:
   - name: coconut

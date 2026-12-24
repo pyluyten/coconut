@@ -311,6 +311,9 @@ static void check_appearance(GtkApplication *app, Document *first, Document *sec
 int main(void) {
     gtk_init();
     init_languages();
+    g_assert_null(admin_uri("relative/path"));
+    g_autofree char *admin_path = admin_uri("/home/test/a #1%.txt");
+    g_assert_cmpstr(admin_path, ==, "admin:///home/test/a%20%231%25.txt");
     check_markup();
     check_language("config.kdl", "kdl", "// comment");
     check_language("notes.org", "org", "* Heading");
