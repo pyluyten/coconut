@@ -1,10 +1,20 @@
 # Coconut
 
-Coconut is a lightweight Linux text editor built with C, GTK 4 and GtkSourceView 5.
+Coconut is a lightweight Linux text editor built with C, GTK 4 and GtkSourceView 5. Its main purpose is editing configuration files, or markdown / org-mode files like README.md. Coconut has theme, multi-cursor, multi-columns, tables edition.
 
 [Download a release](https://github.com/pyluyten/coconut/releases) · [Changelog](CHANGELOG.md) · [Packaging and releases](docs/releases.md)
 
 ![A Markdown notebook and a TOML configuration side by side in dark mode](docs/editor.png)
+
+## Dashboard & Columns
+
+The welcome page will show opened files, recent files, favourites. Recent & favourites are related to Coconut. It is possible to view users "system wide" favourites & recents using the "open file" dialog.
+
+By default the various files open in columns instead of tabs. Generally user may want several windows & lets window manager display it properly, but columns may prove useful to compare or edit multiple files.
+
+## Multi cursor
+
+Coconut has a very light multi cursor mode, press **Ctrl+M** and use the up and down arrows to edit multiple lines.
 
 ## Markdown and Org editing
 
@@ -24,22 +34,6 @@ cells, skips separator rows and adds a row after the last cell. Markdown
 tables without outer pipes need a separator row. Ctrl+Z undoes a formatting
 or column change in one step.
 
-## Working with files
-
-Coconut has not tabs but columns.
-
-- Open a file to add a column. Opening the same file again focuses the existing
-  column, including any unsaved edits. Drag a column title to another Coconut
-  window or use **Ctrl+Shift+N** to detach it with its undo history.
-- On the dashboard, click a card or press **Enter** to open it. Right-click,
-  Ctrl+click, Ctrl+Enter or Ctrl+Tab opens a new file in a separate window.
-  Drag a card to share the saved file. Unsaved changes stay in the editor.
-- Click **×** on an Opened card or select it and press **Ctrl+W** to close
-  the column. Closing the last column closes its window.
-- Press **Ctrl+M** and use the up and down arrows to edit multiple lines.
-  Click the minimap to jump to a line. Press **F1** for keyboard shortcuts.
-- Choose **Theme Preferences…** to preview syntax colours for light and dark
-  mode. Auto follows the desktop.
 
 ![The light dashboard with previews of six favourite and recent files](docs/dashboard.png)
 
@@ -92,7 +86,6 @@ flatpak run --nofilesystem=host --file-forwarding io.github.pyluyten.Coconut @@ 
 ```
 
 See the [permission rationale](docs/releases.md#permissions) for the full list.
-
 
 
 ## Build from source
