@@ -1,22 +1,10 @@
+# Coconut
 
-# Coconut text editor
+Coconut is a lightweight Linux text editor built with C, GTK 4 and GtkSourceView 5.
 
-Use F1 for shortcuts.
+[Download a release](https://github.com/pyluyten/coconut/releases) · [Changelog](CHANGELOG.md) · [Packaging and releases](docs/releases.md)
 
-* GtkSourceView text editor
-* Mostly for config file & readme
-* Normally ONE file at a time (uncluttered & fit for xdg-open)
-* This is why it is written in C
-* Column based "tab system" so you can diff / merge / whatever
-  If you want traditional distinct windows it obviously works too.
-* Drag a dashboard card to another application or Coconut window to open
-  the saved file. Unsaved changes stay in the original document.
-* Drag a column title into another Coconut window to move the live document,
-  including its undo history. Use Ctrl+Shift+N or Move to New Window from
-  the filename menu to detach it. This also works for untitled documents.
-* Light Multiple cursor mode (control+m to activate)
-* Org mode like folding + see below editing
-
+![A Markdown notebook and a TOML configuration side by side in dark mode](docs/editor.png)
 
 ## Markdown and Org editing
 
@@ -36,13 +24,40 @@ cells, skips separator rows and adds a row after the last cell. Markdown
 tables without outer pipes need a separator row. Ctrl+Z undoes a formatting
 or column change in one step.
 
+## Working with files
 
-# Install the Flatpak
+Coconut has not tabs but columns.
 
-Install Flatpak using your distribution's package manager. In the directory
-containing the downloaded bundle, run the following commands. The first
-command sets up Flathub for your user so Flatpak can fetch the GNOME 51
-runtime if needed.
+- Open a file to add a column. Opening the same file again focuses the existing
+  column, including any unsaved edits. Drag a column title to another Coconut
+  window or use **Ctrl+Shift+N** to detach it with its undo history.
+- On the dashboard, click a card or press **Enter** to open it. Right-click,
+  Ctrl+click, Ctrl+Enter or Ctrl+Tab opens a new file in a separate window.
+  Drag a card to share the saved file. Unsaved changes stay in the editor.
+- Click **×** on an Opened card or select it and press **Ctrl+W** to close
+  the column. Closing the last column closes its window.
+- Press **Ctrl+M** and use the up and down arrows to edit multiple lines.
+  Click the minimap to jump to a line. Press **F1** for keyboard shortcuts.
+- Choose **Theme Preferences…** to preview syntax colours for light and dark
+  mode. Auto follows the desktop.
+
+![The light dashboard with previews of six favourite and recent files](docs/dashboard.png)
+
+From a terminal, pass a relative or absolute path. Use `--new-window` to
+start a separate window for a new file.
+
+```sh
+flatpak run io.github.pyluyten.Coconut README.md
+flatpak run io.github.pyluyten.Coconut --new-window settings.toml
+```
+
+
+# Build & Install
+
+## Install the Flatpak
+
+Download `Coconut-x86_64.flatpak` from GitHub Releases. In the download
+directory, run the following commands. Flathub supplies the GNOME 51 runtime.
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
@@ -50,17 +65,47 @@ flatpak install --user --bundle ./Coconut-x86_64.flatpak
 flatpak run io.github.pyluyten.Coconut
 ```
 
-It is possible to open a file in flatpak'ed coconut from a terminal.
-but it is a pain : 
+The versioned Linux tarball is for packagers targeting GNOME 51. It requires
+the runtime libraries. To verify both downloads, place them beside the
+release's `SHA256SUMS` and run `sha256sum --check SHA256SUMS`.
+
+
+## File access and permissions
+
+The Flatpak requests **read and write access to host files** with your user
+permissions. This includes files outside the projects you open. It preserves
+ordinary project paths when opening from the terminal or desktop, and lets
+the dashboard reopen files by path. Flatpak reserves some paths, including
+`/etc` and `/usr`. Their host equivalents are `/run/host/etc` and `/run/host/usr`.
+
+With the GVfs admin backend, choose **Open as Administrator…** and enter
+an absolute host path, or pass a URI such as `admin:///etc/hosts` from the
+terminal. GVfs may ask you to authenticate. Coconut itself runs as your user.
+
+The dashboard stores file locations and preferences under
+`~/.var/app/io.github.pyluyten.Coconut/config/coconut/`. For a narrower
+file grant, close Coconut first and launch it with the document portal.
+Files shared this way may appear under `/run/user/…/doc/`.
 
 ```sh
-flatpak run --file-forwarding io.github.pyluyten.Coconut @@ "$PWD/README.md" @@
+flatpak run --nofilesystem=host --file-forwarding io.github.pyluyten.Coconut @@ "$PWD/README.md" @@
 ```
 
-The sandbox uses desktop portals for file access. Its settings and recent
-files are stored separately from the native version under
-`~/.var/app/io.github.pyluyten.Coconut/config/coconut/`.
+See the [permission rationale](docs/releases.md#permissions) for the full list.
 
+
+
+## Build from source
+
+Install Make, a C compiler, pkg-config, GTK 4.10 or later and GtkSourceView 5
+development files. Run `make` and `./coconut`. Run `make check` in a graphical
+session. On NixOS you can use the following shell.
+
+```sh
+nix-shell -p pkg-config gtk4 gtksourceview5
+make
+make check
+```
 
 ## Build a Flatpak bundle
 

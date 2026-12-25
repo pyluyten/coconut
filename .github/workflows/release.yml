@@ -1,0 +1,48 @@
+name: Release Coconut
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check release version and extract notes
+        run: |
+          version=$(make -s version)
+          test "$GITHUB_REF_NAME" = "v$version"
+          awk -v version="$version" '/^## / { if (found) exit; found = ($2 == version); next } found && NF' CHANGELOG.md > notes.md
+          test -s notes.md
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder appstream appstream-compose libgtksourceview-5-dev xvfb xauth
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.gnome.Platform//51 org.gnome.Sdk//51
+      - name: Run GTK tests
+        run: dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' env GTK_A11Y=none GSK_RENDERER=cairo make check
+      - name: Build and verify release
+        run: |
+          make release
+          version=$(make -s version)
+          unpacked=$(mktemp -d)
+          tar -xzf "dist/coconut-$version-linux-x86_64.tar.gz" -C "$unpacked"
+          test -f "$unpacked/share/coconut/language-specs/orgmode.lang"
+          test -f "$unpacked/share/coconut/language-specs/kdl.lang"
+          flatpak run --filesystem="$unpacked:ro" --command="$unpacked/bin/coconut" \
+            org.gnome.Platform//51 --version | grep -Fx "Coconut $version"
+      - name: Publish tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Coconut $(make -s version)" \
+            --notes-file notes.md dist/Coconut-x86_64.flatpak \
+            "dist/coconut-$(make -s version)-linux-x86_64.tar.gz" dist/SHA256SUMS

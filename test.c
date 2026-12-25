@@ -608,6 +608,18 @@ int main(void) {
         break;
     }
     g_assert_true(found_help);
+    about(e);
+    gboolean found_about = FALSE;
+    for (guint i = 0; i < g_list_model_get_n_items(windows); i++) {
+        g_autoptr(GtkWindow) dialog = g_list_model_get_item(windows, i);
+        if (!GTK_IS_ABOUT_DIALOG(dialog)) continue;
+        g_assert_true(gtk_window_get_transient_for(dialog) == e->window);
+        g_assert_cmpstr(gtk_about_dialog_get_version(GTK_ABOUT_DIALOG(dialog)), ==, COCONUT_VERSION);
+        found_about = TRUE;
+        gtk_window_close(dialog);
+        break;
+    }
+    g_assert_true(found_about);
     opened(app, &file, 1, NULL);
     g_assert_true(e->active && e->active == lookup(e, file));
     g_assert_cmpuint(g_list_length(gtk_application_get_windows(app)), ==, 1);
@@ -657,10 +669,23 @@ int main(void) {
     GtkAdjustment *horizontal = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(e->scroll));
     g_assert_cmpfloat_with_epsilon(gtk_adjustment_get_value(horizontal) +
         gtk_adjustment_get_page_size(horizontal), gtk_adjustment_get_upper(horizontal), 2);
-    while (e->docs->len > 1) close_doc(e->active);
+    home(e);
+    GtkWidget *overlay = gtk_widget_get_parent(e->cards->pdata[1]);
+    GtkWidget *close = gtk_widget_get_last_child(overlay);
+    g_assert_true(gtk_widget_has_css_class(close, "close-card"));
+    Document *keep = e->active;
+    g_signal_emit_by_name(close, "clicked");
+    g_assert_cmpuint(e->docs->len, ==, 3);
+    g_assert_true(e->active == keep);
+    g_assert_cmpstr(gtk_stack_get_visible_child_name(e->stack), ==, "home");
+    g_assert_true(gtk_window_get_focus(e->window) == e->cards->pdata[1]);
+    shortcut(GDK_KEY_w, FALSE);
+    g_assert_cmpuint(e->docs->len, ==, 2);
+    shortcut(GDK_KEY_w, FALSE);
+    g_assert_cmpuint(e->docs->len, ==, 1);
     g_remove(path2);
-    focus_doc(e->active);
     gtk_text_buffer_insert_at_cursor(e->active->buffer, "draft", -1);
+    home(e);
     shortcut(GDK_KEY_w, FALSE);
     respond("Cancel");
     g_assert_true(gtk_text_buffer_get_modified(e->active->buffer));

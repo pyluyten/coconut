@@ -1,6 +1,7 @@
 #include "markup.h"
 #include "multiple.h"
 
+
 #ifdef COCONUT_FLATPAK
 #define COCONUT_APP_ID "io.github.pyluyten.Coconut"
 #else
@@ -407,6 +408,11 @@ static void init_dashboard_style(void) {
         "  border-color: alpha(currentColor, 0.26); }"
         "headerbar.coconut-bar menubutton.file-title > button:checked { background: alpha(currentColor, 0.2);"
         "  box-shadow: none; }"
+        ".dashboard .close-card { min-width: 24px; min-height: 24px; padding: 0; margin: 5px;"
+        " border-radius: 50%; border: none; box-shadow: none; -gtk-icon-shadow: none; }"
+        ".coconut-light .close-card { background: #e6edf4; color: #203448; }"
+        ".coconut-dark .close-card { background: #3a4b60; color: #eef5fc; }"
+        ".dashboard button.close-card:hover { background: #bf3543; color: white; }"
         ".dashboard button.preview { padding: 10px 12px 8px; border-radius: 9px;"
         "  box-shadow: none; text-shadow: none; }"
         ".coconut-light .preview { background: #ffffff; color: #203448; border: 1px solid #becdd9; }"
@@ -541,7 +547,7 @@ static void style_buttons(Editor *e, GtkWidget *box) {
     gtk_box_append(GTK_BOX(box), row);
 }
 
-enum { APP_NEW, APP_OPEN, APP_ADMIN, APP_SHORTCUTS, APP_THEMES };
+enum { APP_NEW, APP_OPEN, APP_ADMIN, APP_SHORTCUTS, APP_ABOUT, APP_THEMES };
 static void app_action(GtkButton *b, gpointer data);
 
 static void appearance_options(Editor *e, GtkWidget *box) {
@@ -646,7 +652,15 @@ static void unlink_doc(Document *doc) {
     e->active = NULL;
     if (!e->docs->len) return home(e);
     layout_columns(e);
-    focus_doc(next ? next : e->docs->pdata[MIN(index, e->docs->len - 1)]);
+    if (!next) next = e->docs->pdata[MIN(index, e->docs->len - 1)];
+    if (gtk_stack_get_visible_child(e->stack) == e->scroll) {
+        focus_doc(next);
+    } else {
+        e->active = next;
+        gtk_widget_add_css_class(next->title, "current-file");
+        home(e);
+        gtk_widget_grab_focus(e->cards->pdata[MIN(index, e->docs->len - 1)]);
+    }
 }
 
 static void remove_doc(Document *doc) {
@@ -1175,12 +1189,16 @@ static GtkWidget *preview(Editor *e, Document *doc, GFile *file, gboolean opened
     GtkWidget *snippet = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     gtk_widget_add_css_class(snippet, "monospace");
     gtk_widget_add_css_class(b, "preview");
+    if (opened) g_object_set_data(G_OBJECT(b), "opened-doc", doc);
     for (int i = 0; i < PREVIEW_LINES; i++) {
         GtkWidget *line = gtk_label_new("");
         gtk_label_set_single_line_mode(GTK_LABEL(line), TRUE);
         gtk_label_set_xalign(GTK_LABEL(line), 0);
-        gtk_label_set_width_chars(GTK_LABEL(line), PREVIEW_CHARS);
-        gtk_label_set_max_width_chars(GTK_LABEL(line), PREVIEW_CHARS);
+        gboolean beside_close = opened && i < 2;
+        int chars = beside_close ? PREVIEW_CHARS - 3 : PREVIEW_CHARS;
+        if (beside_close) gtk_widget_set_margin_end(line, 24);
+        gtk_label_set_width_chars(GTK_LABEL(line), chars);
+        gtk_label_set_max_width_chars(GTK_LABEL(line), chars);
         gtk_label_set_ellipsize(GTK_LABEL(line), PANGO_ELLIPSIZE_END);
         gtk_box_append(GTK_BOX(snippet), line);
     }
@@ -1217,8 +1235,24 @@ static GtkWidget *preview(Editor *e, Document *doc, GFile *file, gboolean opened
 
 static void append_card(Editor *e, GtkWidget *flow, GtkWidget *card) {
     g_ptr_array_add(e->cards, card);
-    gtk_flow_box_append(GTK_FLOW_BOX(flow), card);
-    gtk_widget_set_focusable(gtk_widget_get_parent(card), FALSE);
+    GtkWidget *item = card;
+    Document *doc = g_object_get_data(G_OBJECT(card), "opened-doc");
+    if (doc) {
+        item = gtk_overlay_new();
+        gtk_overlay_set_child(GTK_OVERLAY(item), card);
+        GtkWidget *close = gtk_button_new_from_icon_name("window-close-symbolic");
+        gtk_widget_add_css_class(close, "close-card");
+        gtk_widget_set_halign(close, GTK_ALIGN_END);
+        gtk_widget_set_valign(close, GTK_ALIGN_START);
+        gtk_widget_set_tooltip_text(close, "Close column (Ctrl+W)");
+        g_autofree char *name = name_of(doc);
+        g_autofree char *label = g_strdup_printf("Close %s", name);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(close), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
+        g_signal_connect_swapped(close, "clicked", G_CALLBACK(close_doc), doc);
+        gtk_overlay_add_overlay(GTK_OVERLAY(item), close);
+    }
+    gtk_flow_box_append(GTK_FLOW_BOX(flow), item);
+    gtk_widget_set_focusable(gtk_widget_get_parent(item), FALSE);
 }
 
 static void select_card(Editor *e, guint index) {
@@ -1379,6 +1413,12 @@ static gboolean dashboard_key(Editor *e, guint key, GdkModifierType mods) {
     GtkWidget *focus = gtk_window_get_focus(e->window);
     guint index;
     gboolean selected = g_ptr_array_find(e->cards, focus, &index);
+    if (selected && mods == GDK_CONTROL_MASK && key == GDK_KEY_w) {
+        Document *doc = g_object_get_data(G_OBJECT(focus), "opened-doc");
+        if (!doc) return FALSE;
+        close_doc(doc);
+        return TRUE;
+    }
     if (key == GDK_KEY_Return || key == GDK_KEY_KP_Enter ||
         (key == GDK_KEY_Tab && mods == GDK_CONTROL_MASK)) {
         if (!selected || (mods && mods != GDK_CONTROL_MASK)) return FALSE;
@@ -1558,6 +1598,29 @@ static void choose_admin_file(Editor *e) {
     gtk_window_present(dialog);
 }
 
+static void about(Editor *e) {
+    const char *authors[] = {"Pierre-Yves Luyten", NULL};
+#ifdef COCONUT_FLATPAK
+    const char *icon = COCONUT_APP_ID;
+#else
+    const char *icon = "coconut";
+    g_autofree char *exe = g_file_read_link("/proc/self/exe", NULL);
+    if (exe) {
+        g_autofree char *dir = g_path_get_dirname(exe);
+        g_autofree char *assets = g_build_filename(dir, "assets", NULL);
+        g_autofree char *installed = g_build_filename(dir, "..", "share", "coconut", NULL);
+        GtkIconTheme *theme = gtk_icon_theme_get_for_display(gtk_widget_get_display(e->back));
+        gtk_icon_theme_add_search_path(theme, g_file_test(assets, G_FILE_TEST_IS_DIR) ? assets : installed);
+    }
+#endif
+    gtk_show_about_dialog(e->window,
+        "program-name", "Coconut", "version", COCONUT_VERSION,
+        "logo-icon-name", icon, "authors", authors,
+        "comments", "A lightweight text editor for configuration files and notes.",
+        "website", "https://github.com/pyluyten/coconut",
+        "license-type", GTK_LICENSE_APACHE_2_0, NULL);
+}
+
 static void app_action(GtkButton *b, gpointer data) {
     Editor *e = g_object_get_data(G_OBJECT(b), "editor");
     GtkWidget *popup = gtk_widget_get_ancestor(GTK_WIDGET(b), GTK_TYPE_POPOVER);
@@ -1567,6 +1630,7 @@ static void app_action(GtkButton *b, gpointer data) {
     case APP_OPEN: choose_file(e); break;
     case APP_ADMIN: choose_admin_file(e); break;
     case APP_SHORTCUTS: shortcuts(e); break;
+    case APP_ABOUT: about(e); break;
     case APP_THEMES: theme_preferences(e); break;
     }
 }
@@ -1607,8 +1671,8 @@ static Editor *new_editor(GtkApplication *app) {
     g_signal_connect_swapped(e->back, "clicked", G_CALLBACK(home), e);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(bar), e->back);
     GtkWidget *options = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
-    const char *labels[] = {"New", "Open…", "Open as Administrator…", "Keyboard Shortcuts"};
-    const char *hints[] = {"Ctrl+T", "Ctrl+O", "", "F1"};
+    const char *labels[] = {"New", "Open…", "Open as Administrator…", "Keyboard Shortcuts", "About Coconut"};
+    const char *hints[] = {"Ctrl+T", "Ctrl+O", "", "F1", ""};
     for (guint i = 0; i < G_N_ELEMENTS(labels); i++) {
         if (i == APP_ADMIN && !g_strv_contains(g_vfs_get_supported_uri_schemes(g_vfs_get_default()), "admin"))
             continue;
@@ -1670,7 +1734,7 @@ static void activate(GtkApplication *app) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && g_str_equal(argv[1], "--version")) {
-        g_print("Coconut 0.3\n");
+        g_print("Coconut " COCONUT_VERSION "\n");
         return 0;
     }
     debug_files = g_strcmp0(g_getenv("COCONUT_DEBUG_FILES"), "1") == 0;
