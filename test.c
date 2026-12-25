@@ -529,6 +529,13 @@ int main(void) {
     g_assert_cmpfloat(gtk_adjustment_get_value(adj), >, 0);
     g_assert_cmpfloat_with_epsilon(gtk_adjustment_get_value(adj) + page,
                                    gtk_adjustment_get_upper(adj), 2);
+    double right_edge = gtk_adjustment_get_value(adj);
+    g_assert_true(keys(NULL, GDK_KEY_Page_Up, 0, GDK_ALT_MASK, e));
+    g_assert_cmpfloat(gtk_adjustment_get_value(adj), <, right_edge);
+    g_assert_true(e->active == second);
+    g_assert_true(keys(NULL, GDK_KEY_Page_Down, 0, GDK_ALT_MASK, e));
+    g_assert_cmpfloat_with_epsilon(gtk_adjustment_get_value(adj), right_edge, 1);
+    g_assert_true(gtk_window_get_focus(e->window) == second->view);
     shortcut(GDK_KEY_Page_Up, FALSE);
     g_assert_true(e->active == first);
     gtk_text_buffer_insert_at_cursor(first->buffer, "unsaved", -1);
@@ -541,6 +548,7 @@ int main(void) {
     g_assert_true(e->active == second);
     pump_events(150);
     g_assert_false(gtk_widget_get_visible(second->grip));
+    g_assert_false(keys(NULL, GDK_KEY_Page_Down, 0, GDK_ALT_MASK, e));
     g_assert_cmpint(gtk_widget_get_width(second->column), ==, page);
     g_autofree char *unchanged = NULL;
     g_assert_true(g_file_get_contents(path, &unchanged, NULL, NULL));
@@ -609,6 +617,7 @@ int main(void) {
         if (gtk_window_get_transient_for(help) != e->window) continue;
         if (!contains_label(GTK_WIDGET(help), "Move column")) continue;
         g_assert_true(contains_label(GTK_WIDGET(help), "Ctrl+D"));
+        g_assert_true(contains_label(GTK_WIDGET(help), "Alt+PageUp / Alt+PageDown"));
         found_help = TRUE;
         gtk_window_close(help);
         break;

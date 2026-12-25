@@ -922,6 +922,7 @@ static void shortcuts(Editor *e) {
     gtk_box_append(GTK_BOX(box), action_row("Open…", "Ctrl+O"));
     gtk_box_append(GTK_BOX(box), action_row("Find / Next match", "Ctrl+F"));
     gtk_box_append(GTK_BOX(box), action_row("Previous match", "Ctrl+Shift+F"));
+    gtk_box_append(GTK_BOX(box), action_row("Scroll columns left / right", "Alt+PageUp / Alt+PageDown"));
     gtk_box_append(GTK_BOX(box), action_row("Switch columns", "Ctrl+PageUp / PageDown"));
     gtk_box_append(GTK_BOX(box), action_row("Move column", "Ctrl+Shift+PageUp / PageDown"));
     for (guint i = 0; i < G_N_ELEMENTS(actions); i++)
@@ -1465,6 +1466,16 @@ static gboolean dashboard_key(Editor *e, guint key, GdkModifierType mods) {
 static gboolean keys(GtkEventControllerKey *controller, guint key, guint code,
                      GdkModifierType mods, Editor *e) {
     GdkModifierType shortcuts_mods = mods & gtk_accelerator_get_default_mod_mask();
+    if (shortcuts_mods == GDK_ALT_MASK &&
+        (key == GDK_KEY_Page_Up || key == GDK_KEY_Page_Down)) {
+        if (e->docs->len < 2 || gtk_stack_get_visible_child(e->stack) != e->scroll)
+            return FALSE;
+        GtkAdjustment *adj = gtk_scrolled_window_get_hadjustment(GTK_SCROLLED_WINDOW(e->scroll));
+        double step = gtk_adjustment_get_page_increment(adj);
+        gtk_adjustment_set_value(adj, gtk_adjustment_get_value(adj) +
+                                     (key == GDK_KEY_Page_Up ? -step : step));
+        return TRUE;
+    }
     if (e->active && gtk_window_get_focus(e->window) == e->active->view &&
         multiple_key(GTK_TEXT_VIEW(e->active->view), key, shortcuts_mods)) return TRUE;
     if (key == GDK_KEY_Home && shortcuts_mods == GDK_ALT_MASK) {
