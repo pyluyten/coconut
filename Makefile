@@ -38,6 +38,14 @@ ARCHIVE = dist/coconut-$(VERSION)-linux-$(ARCH).tar.gz
 version:
 	@echo $(VERSION)
 
+.PHONY: release-notes
+TAG ?= v$(VERSION)
+release-notes:
+	@if [ "$(TAG)" != "v$(VERSION)" ]; then \
+		echo "Expected tag v$(VERSION) from $(METAINFO), got $(TAG)" >&2; exit 1; \
+	fi
+	@awk -v version="$(VERSION)" '/^## / { if (found) exit; found = ($$2 == version); next } found && NF { print; notes++ } END { if (!notes) { print "Missing notes for " version " in CHANGELOG.md" > "/dev/stderr"; exit 1 } }' CHANGELOG.md
+
 .PHONY: flatpak
 flatpak:
 	mkdir -p dist

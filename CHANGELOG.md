@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2 — 2026-12-25
+
+- Fix a GTK 4.14 test crash when closing the last column with unsaved edits.
+- Check the release tag against AppStream and the changelog before packaging.
+
 ## 0.3 — 2026-12-25
 
 - Open files side by side by default. Switch to an existing document without losing unsaved edits, or drag its title to another window.

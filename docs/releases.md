@@ -30,7 +30,9 @@ machine's Nix store. Keep the tarball layout intact so the binary finds
    and publishes a public GitHub Release using the changelog entry.
 
 ```sh
+set -e
 version=$(make -s version)
+make -s release-notes TAG="v$version"
 git tag -a "v$version" -m "Coconut $version"
 git push origin "v$version"
 ```
@@ -42,7 +44,7 @@ the run and confirm that all three assets are available without signing in.
 
 After publication, open an [issue with FlatPark](https://github.com/flatpark/flatpark/issues/new).
 See [their developer guide](https://flatpark.org/docs/developers/your-app/).
-The following draft assumes the first public tag is v0.3. Replace the
+The following draft assumes the first published release is v0.3.2. Replace the
 version if necessary and include the archive checksum from the published release.
 
 > I maintain Coconut and would like it listed on FlatPark. I approve this listing.
@@ -52,9 +54,9 @@ version if necessary and include the archive checksum from the published release
 > and licence files. Please preserve the directory layout.
 >
 > - [Project and screenshots](https://github.com/pyluyten/coconut)
-> - [Linux archive](https://github.com/pyluyten/coconut/releases/download/v0.3/coconut-0.3-linux-x86_64.tar.gz)
-> - [SHA-256 checksums](https://github.com/pyluyten/coconut/releases/download/v0.3/SHA256SUMS)
-> - [Permission rationale](https://github.com/pyluyten/coconut/blob/v0.3/docs/releases.md#permissions)
+> - [Linux archive](https://github.com/pyluyten/coconut/releases/download/v0.3.2/coconut-0.3.2-linux-x86_64.tar.gz)
+> - [SHA-256 checksums](https://github.com/pyluyten/coconut/releases/download/v0.3.2/SHA256SUMS)
+> - [Permission rationale](https://github.com/pyluyten/coconut/blob/v0.3.2/docs/releases.md#permissions)
 
 ## Permissions
 

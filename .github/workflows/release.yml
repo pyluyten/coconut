@@ -16,11 +16,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check release version and extract notes
-        run: |
-          version=$(make -s version)
-          test "$GITHUB_REF_NAME" = "v$version"
-          awk -v version="$version" '/^## / { if (found) exit; found = ($2 == version); next } found && NF' CHANGELOG.md > notes.md
-          test -s notes.md
+        run: make -s release-notes TAG="$GITHUB_REF_NAME" > notes.md
       - name: Install build dependencies
         run: |
           sudo apt-get update
