@@ -31,6 +31,8 @@ static void respond(const char *label) {
         GtkWidget *b = find_button(GTK_WIDGET(dialog), label);
         if (!b) continue;
         g_signal_emit_by_name(b, "clicked");
+        // Release the transient dialog before the response can destroy its parent.
+        g_clear_object(&dialog);
         while (g_main_context_iteration(NULL, FALSE)) {}
         return;
     }

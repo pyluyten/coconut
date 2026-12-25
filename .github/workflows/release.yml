@@ -28,7 +28,7 @@ jobs:
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.gnome.Platform//51 org.gnome.Sdk//51
       - name: Run GTK tests
-        run: dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' env GTK_A11Y=none GSK_RENDERER=cairo make check
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' dbus-run-session -- env GTK_A11Y=none GSK_RENDERER=cairo make check
       - name: Build and verify release
         run: |
           make release
