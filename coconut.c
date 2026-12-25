@@ -189,7 +189,7 @@ static Document *find_open_document(GtkApplication *app, GFile *file) {
 }
 
 static void open_default(GtkApplication *app, Editor *origin, GFile **files, int count) {
-    Editor *target = origin && !origin->docs->len ? origin : NULL;
+    Editor *target = origin;
     for (int i = 0; i < count; i++) {
         Document *doc = find_open_document(app, files[i]);
         if (doc) {
@@ -208,7 +208,7 @@ static void open_default(GtkApplication *app, Editor *origin, GFile **files, int
 static void opened(GtkApplication *app, GFile **files, int count, const char *hint) {
     GtkWindow *window = gtk_application_get_active_window(app);
     Editor *origin = window ? g_object_get_data(G_OBJECT(window), "editor") : NULL;
-    open_default(app, origin, files, count);
+    open_default(app, g_strcmp0(hint, "new-window") == 0 ? NULL : origin, files, count);
 }
 
 static void open_from_editor(Editor *e, GFile *file) {
@@ -876,7 +876,7 @@ static void shortcuts(Editor *e) {
     GtkWidget *box = panel(e, "Keyboard Shortcuts");
     gtk_box_append(GTK_BOX(box), action_row("Dashboard", "Alt+Home"));
     gtk_box_append(GTK_BOX(box), action_row("Select a file", "← ↑ ↓ →"));
-    gtk_box_append(GTK_BOX(box), action_row("Open / Open here", "Enter / Ctrl+Enter or Ctrl+Tab"));
+    gtk_box_append(GTK_BOX(box), action_row("Open here / New window", "Enter / Ctrl+Enter or Ctrl+Tab"));
     gtk_box_append(GTK_BOX(box), action_row("Multiple cursors", "Ctrl+M · ↑ ↓ · Esc"));
     gtk_box_append(GTK_BOX(box), action_row("New column", "Ctrl+T / Ctrl+N / Ctrl+Tab"));
     gtk_box_append(GTK_BOX(box), action_row("Open…", "Ctrl+O"));
@@ -1111,7 +1111,11 @@ static void preview_ready(GObject *source, GAsyncResult *result, gpointer data) 
     set_sample(snippet, text);
 }
 
-static gboolean open_here(guint mouse_button, GdkModifierType modifiers) {
+static void open_in_new_window(Editor *e, GFile *file) {
+    open_default(gtk_window_get_application(e->window), NULL, &file, 1);
+}
+
+static gboolean wants_new_window(guint mouse_button, GdkModifierType modifiers) {
     return mouse_button == GDK_BUTTON_SECONDARY ||
            (mouse_button == GDK_BUTTON_PRIMARY && (modifiers & GDK_CONTROL_MASK));
 }
@@ -1119,7 +1123,7 @@ static gboolean open_here(guint mouse_button, GdkModifierType modifiers) {
 static void card_pressed(GtkGestureClick *click, int count, double x, double y, gpointer data) {
     guint mouse_button = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(click));
     GdkModifierType mods = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(click));
-    if (open_here(mouse_button, mods))
+    if (wants_new_window(mouse_button, mods))
         gtk_gesture_set_state(GTK_GESTURE(click), GTK_EVENT_SEQUENCE_CLAIMED);
 }
 
@@ -1129,7 +1133,7 @@ static void card_released(GtkGestureClick *click, int count, double x, double y,
     Editor *e = g_object_get_data(G_OBJECT(card), "editor");
     if (gtk_gesture_get_sequence_state(GTK_GESTURE(click), seq) == GTK_EVENT_SEQUENCE_CLAIMED &&
         gtk_widget_contains(card, x, y))
-        open_file(e, file);
+        open_in_new_window(e, file);
 }
 
 static void card_clicked(GtkButton *card, GFile *file) {
@@ -1205,7 +1209,7 @@ static GtkWidget *preview(Editor *e, Document *doc, GFile *file, gboolean opened
         gtk_label_set_justify(GTK_LABEL(location), GTK_JUSTIFY_CENTER);
         gtk_box_append(GTK_BOX(box), location);
         g_autofree char *tip = opened ? g_strdup(path) :
-            g_strconcat(path, "\nCtrl+click or right-click to open in this window", NULL);
+            g_strconcat(path, "\nCtrl+click or right-click to open in a new window", NULL);
         gtk_widget_set_tooltip_text(b, tip);
     }
     return b;
@@ -1227,7 +1231,7 @@ static void home(Editor *e) {
     gtk_widget_set_visible(e->search_bar, FALSE);
     while (gtk_widget_get_first_child(e->dashboard))
         gtk_box_remove(GTK_BOX(e->dashboard), gtk_widget_get_first_child(e->dashboard));
-    GtkWidget *hint = gtk_label_new("Right click or maintain control to open a file in the same window");
+    GtkWidget *hint = gtk_label_new("Ctrl+click or right-click to open a file in a new window");
     gtk_label_set_wrap(GTK_LABEL(hint), TRUE);
     gtk_box_append(GTK_BOX(e->dashboard), hint);
     if (e->docs->len) {
@@ -1379,7 +1383,7 @@ static gboolean dashboard_key(Editor *e, guint key, GdkModifierType mods) {
         (key == GDK_KEY_Tab && mods == GDK_CONTROL_MASK)) {
         if (!selected || (mods && mods != GDK_CONTROL_MASK)) return FALSE;
         GFile *file = g_object_get_data(G_OBJECT(focus), "file");
-        if (mods == GDK_CONTROL_MASK && file) open_file(e, file);
+        if (mods == GDK_CONTROL_MASK && file) open_in_new_window(e, file);
         else g_signal_emit_by_name(focus, "clicked");
         return TRUE;
     }
@@ -1665,6 +1669,10 @@ static void activate(GtkApplication *app) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && g_str_equal(argv[1], "--version")) {
+        g_print("Coconut 0.3\n");
+        return 0;
+    }
     debug_files = g_strcmp0(g_getenv("COCONUT_DEBUG_FILES"), "1") == 0;
     if (debug_files) {
         GVfs *vfs = g_vfs_get_default();
@@ -1680,12 +1688,29 @@ int main(int argc, char **argv) {
     state_path = g_build_filename(dir, "settings.ini", NULL);
     g_key_file_load_from_file(state, state_path, G_KEY_FILE_NONE, NULL);
     GApplicationFlags flags = G_APPLICATION_HANDLES_OPEN;
-    if (argc > 1 && g_str_equal(argv[1], "--new-window")) {
+    gboolean new_window = argc > 1 && g_str_equal(argv[1], "--new-window");
+    if (new_window) {
         memmove(argv + 1, argv + 2, (argc - 1) * sizeof(*argv));
         argc--;
     }
     g_autoptr(GtkApplication) app = gtk_application_new(COCONUT_APP_ID, flags);
     g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
     g_signal_connect(app, "open", G_CALLBACK(opened), NULL);
+    if (new_window && argc > 1) {
+        g_autoptr(GError) error = NULL;
+        if (!g_application_register(G_APPLICATION(app), NULL, &error)) {
+            g_printerr("%s\n", error->message);
+            return 1;
+        }
+        // A primary instance already creates a window on its first open.
+        if (!g_application_get_is_remote(G_APPLICATION(app)))
+            return g_application_run(G_APPLICATION(app), argc, argv);
+        g_autoptr(GPtrArray) files = g_ptr_array_new_with_free_func(g_object_unref);
+        for (int i = 1; i < argc; i++)
+            g_ptr_array_add(files, g_file_new_for_commandline_arg(argv[i]));
+        g_application_open(G_APPLICATION(app), (GFile **)files->pdata, files->len, "new-window");
+        g_dbus_connection_flush_sync(g_application_get_dbus_connection(G_APPLICATION(app)), NULL, NULL);
+        return 0;
+    }
     return g_application_run(G_APPLICATION(app), argc, argv);
 }

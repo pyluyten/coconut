@@ -327,9 +327,9 @@ int main(void) {
     g_assert_true(g_application_register(G_APPLICATION(app), NULL, NULL));
     e = new_editor(app);
     g_assert_false(gtk_widget_get_visible(e->back));
-    g_assert_false(open_here(GDK_BUTTON_PRIMARY, 0));
-    g_assert_true(open_here(GDK_BUTTON_PRIMARY, GDK_CONTROL_MASK));
-    g_assert_true(open_here(GDK_BUTTON_SECONDARY, 0));
+    g_assert_false(wants_new_window(GDK_BUTTON_PRIMARY, 0));
+    g_assert_true(wants_new_window(GDK_BUTTON_PRIMARY, GDK_CONTROL_MASK));
+    g_assert_true(wants_new_window(GDK_BUTTON_SECONDARY, 0));
     g_autofree char *path = g_build_filename(dir, "sample.md", NULL);
     g_autoptr(GFile) file = g_file_new_for_path(path);
     g_assert_true(g_file_set_contents(path, "été", -1, NULL));
@@ -372,7 +372,7 @@ int main(void) {
     g_assert_false(contains_label(recent, "sample.md"));
     g_assert_true(contains_label(e->cards->pdata[0], path));
     g_assert_true(contains_label(e->cards->pdata[1], path));
-    g_assert_true(contains_label(e->dashboard, "Right click or maintain control to open a file in the same window"));
+    g_assert_true(contains_label(e->dashboard, "Ctrl+click or right-click to open a file in a new window"));
     pump_events(150);
     g_assert_true(gtk_window_get_focus(e->window) == e->cards->pdata[0]);
     g_assert_true(keys(NULL, GDK_KEY_Down, 0, 0, e));
@@ -616,6 +616,12 @@ int main(void) {
     g_assert_true(g_file_set_contents(path2, "second", -1, NULL));
     g_autoptr(GFile) file2 = g_file_new_for_path(path2);
     open_from_editor(e, file2);
+    g_assert_true(e->active == lookup(e, file2));
+    g_assert_cmpuint(e->docs->len, ==, 2);
+    close_doc(e->active);
+    home(e);
+    select_card(e, 1);
+    shortcut(GDK_KEY_Return, FALSE);
     Document *separate = find_open_document(app, file2);
     g_assert_nonnull(separate);
     g_assert_true(separate->owner != e);
@@ -629,7 +635,7 @@ int main(void) {
     g_assert_true(keys(NULL, GDK_KEY_Left, 0, 0, e));
     g_assert_true(gtk_window_get_focus(e->window) == e->cards->pdata[0]);
     g_assert_true(keys(NULL, GDK_KEY_Right, 0, 0, e));
-    shortcut(GDK_KEY_Return, FALSE);
+    g_assert_true(keys(NULL, GDK_KEY_Return, 0, 0, e));
     g_assert_true(e->active == lookup(e, file2));
     g_assert_cmpuint(e->docs->len, ==, 2);
     close_doc(e->active);
@@ -640,6 +646,11 @@ int main(void) {
     home(e);
     select_card(e, 3);
     shortcut(GDK_KEY_Tab, FALSE);
+    separate = find_open_document(app, file2);
+    g_assert_nonnull(separate);
+    g_assert_true(separate->owner != e);
+    close_doc(separate);
+    opened(app, &file2, 1, NULL);
     pump_events(350);
     g_assert_true(e->active == lookup(e, file2));
     g_assert_true(gtk_window_get_focus(e->window) == e->active->view);
