@@ -365,6 +365,8 @@ int main(void) {
     g_assert_false(gtk_widget_get_visible(popup));
     g_assert_true(g_key_file_load_from_file(state, state_path, G_KEY_FILE_NONE, NULL));
     g_assert_true(favourite(first));
+    g_assert_true(gtk_widget_get_visible(e->notice));
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(e->notice)), ==, "Added to favourites — sample.md");
     g_assert_true(gtk_widget_get_visible(e->back));
     g_assert_cmpstr(gtk_button_get_icon_name(GTK_BUTTON(e->back)), ==, "go-previous-symbolic");
     g_signal_emit_by_name(e->back, "clicked");
@@ -385,6 +387,8 @@ int main(void) {
     g_assert_true(gtk_window_get_focus(e->window) == first->view);
     shortcut(GDK_KEY_d, FALSE);
     g_assert_false(favourite(first));
+    g_assert_true(gtk_widget_get_visible(e->notice));
+    g_assert_cmpstr(gtk_label_get_text(GTK_LABEL(e->notice)), ==, "Removed from favourites — sample.md");
     gtk_text_buffer_insert_at_cursor(first->buffer, "# ", -1);
     home(e);
     g_assert_true(contains_label(e->cards->pdata[0], "# été"));

@@ -27,6 +27,8 @@ struct Editor {
     GPtrArray *cards; // Non-owning, in dashboard reading order.
     Document *active;
     GtkWidget *search_bar, *query, *all_columns, *status;
+    GtkWidget *notice;
+    guint notice_timeout;
     gboolean numbers, wrap, minimap;
     GtkToggleButton *modes[3];
 };
@@ -51,10 +53,11 @@ static void error_message(Editor *e, const char *message) {
     gtk_alert_dialog_show(alert, e->window);
 }
 
-static void persist(Editor *e) {
+static gboolean persist(Editor *e) {
     g_autoptr(GError) error = NULL;
-    if (!g_key_file_save_to_file(state, state_path, &error))
-        error_message(e, error->message);
+    if (g_key_file_save_to_file(state, state_path, &error)) return TRUE;
+    error_message(e, error->message);
+    return FALSE;
 }
 
 static gboolean favourite(Document *doc) {
@@ -64,7 +67,7 @@ static gboolean favourite(Document *doc) {
     return items && g_strv_contains((const char *const *)items, uri);
 }
 
-static void remember(Document *doc, const char *key) {
+static gboolean remember(Document *doc, const char *key) {
     Editor *e = doc->owner;
     gboolean add = g_str_equal(key, "Recent") || !favourite(doc);
     g_autofree char *uri = g_file_get_uri(doc->file);
@@ -78,7 +81,12 @@ static void remember(Document *doc, const char *key) {
     g_ptr_array_add(items, NULL);
     g_key_file_set_string_list(state, "Files", key,
                                (const char *const *)items->pdata, items->len - 1);
-    persist(e);
+    if (persist(e)) return TRUE;
+    if (old)
+        g_key_file_set_string_list(state, "Files", key, (const char *const *)old, g_strv_length(old));
+    else
+        g_key_file_remove_key(state, "Files", key, NULL);
+    return FALSE;
 }
 
 static char *name_of(Document *doc) {
@@ -115,8 +123,23 @@ static void identify(Document *doc) {
     if (doc->file) remember(doc, "Recent");
 }
 
+static gboolean hide_notice(gpointer data) {
+    Editor *e = data;
+    e->notice_timeout = 0;
+    gtk_widget_set_visible(e->notice, FALSE);
+    return G_SOURCE_REMOVE;
+}
+
 static void toggle_star(Document *doc) {
-    if (doc->file) remember(doc, "Favourites");
+    if (!doc->file || !remember(doc, "Favourites")) return;
+    Editor *e = doc->owner;
+    g_autofree char *name = name_of(doc);
+    g_autofree char *message = g_strdup_printf("%s — %s",
+        favourite(doc) ? "Added to favourites" : "Removed from favourites", name);
+    gtk_label_set_text(GTK_LABEL(e->notice), message);
+    gtk_widget_set_visible(e->notice, TRUE);
+    g_clear_handle_id(&e->notice_timeout, g_source_remove);
+    e->notice_timeout = g_timeout_add(2500, hide_notice, e);
 }
 
 static Document *lookup(Editor *e, GFile *file) {
@@ -408,6 +431,8 @@ static void init_dashboard_style(void) {
         "  border-color: alpha(currentColor, 0.26); }"
         "headerbar.coconut-bar menubutton.file-title > button:checked { background: alpha(currentColor, 0.2);"
         "  box-shadow: none; }"
+        ".favourite-notice { background: #203448; color: white; padding: 10px 18px; border-radius: 20px; }"
+        ".coconut-dark .favourite-notice { background: #eef5fc; color: #203448; }"
         ".dashboard .close-card { min-width: 24px; min-height: 24px; padding: 0; margin: 5px;"
         " border-radius: 50%; border: none; box-shadow: none; -gtk-icon-shadow: none; }"
         ".coconut-light .close-card { background: #e6edf4; color: #203448; }"
@@ -635,6 +660,7 @@ static void free_doc(Document *doc) {
 
 static void free_editor(gpointer data) {
     Editor *e = data;
+    g_clear_handle_id(&e->notice_timeout, g_source_remove);
     for (guint i = 0; i < e->docs->len; i++) free_doc(e->docs->pdata[i]);
     g_ptr_array_unref(e->cards);
     g_ptr_array_unref(e->docs);
@@ -1692,7 +1718,18 @@ static Editor *new_editor(GtkApplication *app) {
 
     e->stack = GTK_STACK(gtk_stack_new());
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_window_set_child(e->window, root);
+    GtkWidget *overlay = gtk_overlay_new();
+    gtk_window_set_child(e->window, overlay);
+    gtk_overlay_set_child(GTK_OVERLAY(overlay), root);
+    e->notice = gtk_label_new(NULL);
+    gtk_label_set_ellipsize(GTK_LABEL(e->notice), PANGO_ELLIPSIZE_END);
+    gtk_widget_add_css_class(e->notice, "favourite-notice");
+    gtk_widget_set_halign(e->notice, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(e->notice, GTK_ALIGN_END);
+    gtk_widget_set_margin_bottom(e->notice, 20);
+    gtk_widget_set_can_target(e->notice, FALSE);
+    gtk_widget_set_visible(e->notice, FALSE);
+    gtk_overlay_add_overlay(GTK_OVERLAY(overlay), e->notice);
     GtkDropTarget *drop = gtk_drop_target_new(G_TYPE_INVALID, GDK_ACTION_COPY);
     GType types[] = { GTK_TYPE_WIDGET, GDK_TYPE_FILE_LIST };
     gtk_drop_target_set_gtypes(drop, types, G_N_ELEMENTS(types));
