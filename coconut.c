@@ -383,7 +383,7 @@ static void open_terminal(Document *doc) {
     // Keep the path out of shell syntax. Resolve programs in the host's PATH.
     const char *script =
         "cd \"$1\" || exit 126\n"
-        "for term in xdg-terminal \"$TERMINAL\" xdg-terminal-exec x-terminal-emulator foot kitty "
+        "for term in xdg-terminal-exec \"$TERMINAL\" xdg-terminal x-terminal-emulator foot kitty "
         "alacritty ghostty ptyxis kgx gnome-terminal konsole xfce4-terminal xterm; do\n"
         "  [ -n \"$term\" ] && command -v \"$term\" >/dev/null 2>&1 || continue\n"
         "  exec \"$term\"\n"
