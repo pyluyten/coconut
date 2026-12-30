@@ -63,6 +63,21 @@ The versioned Linux tarball is for packagers targeting GNOME 51. It requires
 the runtime libraries. To verify both downloads, place them beside the
 release's `SHA256SUMS` and run `sha256sum --check SHA256SUMS`.
 
+### Optional Flatpak permission
+
+The Flatpak uses `flatpak-spawn --host` for this action. Its D-Bus permission
+allows **arbitrary host commands** as your user, so the manifest leaves it
+disabled. To allow it, close Coconut and run
+
+```sh
+flatpak override --user --talk-name=org.freedesktop.Flatpak io.github.pyluyten.Coconut
+```
+
+To disable it again, close Coconut and run
+
+```sh
+flatpak override --user --no-talk-name=org.freedesktop.Flatpak io.github.pyluyten.Coconut
+```
 
 ## File access and permissions
 

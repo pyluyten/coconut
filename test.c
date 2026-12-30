@@ -316,6 +316,13 @@ int main(void) {
     g_assert_null(admin_uri("relative/path"));
     g_autofree char *admin_path = admin_uri("/home/test/a #1%.txt");
     g_assert_cmpstr(admin_path, ==, "admin:///home/test/a%20%231%25.txt");
+    g_assert_null(terminal_directory(NULL, FALSE));
+    g_autoptr(GFile) host_config = g_file_new_for_path("/run/host/etc/example/config");
+    g_autofree char *host_dir = terminal_directory(host_config, TRUE);
+    g_assert_cmpstr(host_dir, ==, "/etc/example");
+    g_autoptr(GFile) local_config = g_file_new_for_path("/home/demo/a folder #1/config");
+    g_autofree char *local_dir = terminal_directory(local_config, FALSE);
+    g_assert_cmpstr(local_dir, ==, "/home/demo/a folder #1");
     check_markup();
     check_language("config.kdl", "kdl", "// comment");
     check_language("notes.org", "org", "* Heading");
@@ -352,6 +359,7 @@ int main(void) {
     gtk_menu_button_popup(title_menu);
     pump_events(150);
     g_assert_true(gtk_widget_get_visible(popup));
+    g_assert_true(gtk_widget_get_sensitive(find_button(popup, "Open terminal")));
     GtkWidget *minus = find_button(popup, "− Narrow column");
     GtkWidget *plus = find_button(popup, "+ Widen column");
     g_assert_nonnull(minus);
@@ -641,9 +649,18 @@ int main(void) {
     home(e);
     g_autofree char *path2 = g_build_filename(dir, "second.md", NULL);
     g_assert_true(g_file_set_contents(path2, "second", -1, NULL));
+    g_assert_cmpint(g_chmod(path2, 0444), ==, 0);
     g_autoptr(GFile) file2 = g_file_new_for_path(path2);
     open_from_editor(e, file2);
     g_assert_true(e->active == lookup(e, file2));
+    if (g_access(path2, W_OK) != 0) {
+        g_assert_true(gtk_widget_get_visible(e->active->read_only));
+        g_assert_false(gtk_widget_get_visible(lookup(e, file)->read_only));
+    }
+    g_assert_cmpint(g_chmod(path2, 0644), ==, 0);
+    for (int i = 0; i < 100 && gtk_widget_get_visible(e->active->read_only); i++)
+        pump_events(10);
+    g_assert_false(gtk_widget_get_visible(e->active->read_only));
     g_assert_cmpuint(e->docs->len, ==, 2);
     close_doc(e->active);
     home(e);

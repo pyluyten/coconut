@@ -15,6 +15,8 @@ typedef struct {
     char *etag;
     int width, drag_width;
     GtkTextBuffer *buffer;
+    GFileMonitor *permissions;
+    GtkWidget *read_only;
     GtkWidget *column, *view, *title, *content, *minimap, *grip;
 } Document;
 
@@ -111,7 +113,33 @@ static void init_languages(void) {
         gtk_source_language_manager_prepend_search_path(gtk_source_language_manager_get_default(), path);
 }
 
+static gboolean update_read_only(Document *doc) {
+    gboolean read_only = FALSE;
+    if (doc->file) {
+        g_autoptr(GFileInfo) info = g_file_query_info(doc->file, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE,
+                                                      G_FILE_QUERY_INFO_NONE, NULL, NULL);
+        read_only = info && g_file_info_has_attribute(info, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE) &&
+                    !g_file_info_get_attribute_boolean(info, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE);
+    }
+    gtk_widget_set_visible(doc->read_only, read_only);
+    return read_only;
+}
+
+static void permissions_changed(GFileMonitor *monitor, GFile *file, GFile *other,
+                                GFileMonitorEvent event, Document *doc) {
+    if (event == G_FILE_MONITOR_EVENT_ATTRIBUTE_CHANGED ||
+        event == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT || event == G_FILE_MONITOR_EVENT_CREATED)
+        update_read_only(doc);
+}
+
 static void identify(Document *doc) {
+    g_clear_object(&doc->permissions);
+    if (doc->file && g_file_is_native(doc->file)) {
+        doc->permissions = g_file_monitor_file(doc->file, G_FILE_MONITOR_NONE, NULL, NULL);
+        if (doc->permissions)
+            g_signal_connect(doc->permissions, "changed", G_CALLBACK(permissions_changed), doc);
+    }
+    update_read_only(doc);
     g_autofree char *path = doc->file ? g_file_get_parse_name(doc->file) : NULL;
     GtkSourceLanguageManager *manager = gtk_source_language_manager_get_default();
     gtk_source_buffer_set_language(GTK_SOURCE_BUFFER(doc->buffer),
@@ -175,6 +203,10 @@ static void write_file(Document *doc, GFile *file) {
         error_message(e, "This file is open in another column.");
         return;
     }
+    if (existing && update_read_only(doc)) {
+        error_message(e, "This file is read-only. Choose a different name with Save As…");
+        return;
+    }
     GtkTextIter start, end;
     gtk_text_buffer_get_bounds(doc->buffer, &start, &end);
     g_autofree char *text = gtk_text_buffer_get_text(doc->buffer, &start, &end, TRUE);
@@ -196,8 +228,8 @@ static void write_file(Document *doc, GFile *file) {
 }
 
 static void save(Document *doc) {
-    if (doc->file) write_file(doc, doc->file);
-    else save_as(doc);
+    if (!doc->file || gtk_widget_get_visible(doc->read_only)) return save_as(doc);
+    write_file(doc, doc->file);
 }
 
 static void focus_doc(Document *doc);
@@ -290,6 +322,80 @@ static void show_folder(Document *doc) {
     Editor *e = doc->owner;
     g_autoptr(GtkFileLauncher) launcher = gtk_file_launcher_new(doc->file);
     gtk_file_launcher_open_containing_folder(launcher, e->window, NULL, folder_opened, g_object_ref(e->window));
+}
+
+static char *terminal_directory(GFile *file, gboolean sandboxed) {
+    if (!file) return NULL;
+    g_autoptr(GFile) parent = g_file_get_parent(file);
+    if (!parent) return NULL;
+    if (g_file_has_uri_scheme(parent, "admin")) {
+        g_autofree char *uri = g_file_get_uri(parent);
+        if (!g_str_has_prefix(uri, "admin:///")) return NULL;
+        return g_uri_unescape_string(uri + strlen("admin://"), NULL);
+    }
+    g_autofree char *path = g_file_get_path(parent);
+    if (!path) return NULL;
+    if (sandboxed && (g_str_has_prefix(path, "/run/host/etc/") ||
+                      g_str_has_prefix(path, "/run/host/usr/") ||
+                      g_str_equal(path, "/run/host/etc") || g_str_equal(path, "/run/host/usr")))
+        return g_strdup(path + strlen("/run/host"));
+    return g_steal_pointer(&path);
+}
+
+static void terminal_finished(GObject *source, GAsyncResult *result, gpointer data) {
+    GWeakRef *ref = data;
+    g_autoptr(GtkWindow) parent = g_weak_ref_get(ref);
+    g_weak_ref_clear(ref);
+    g_free(ref);
+    GSubprocess *process = G_SUBPROCESS(source);
+    if (!g_subprocess_wait_finish(process, result, NULL) || !parent ||
+        !gtk_window_get_application(parent) || !g_subprocess_get_if_exited(process)) return;
+    int status = g_subprocess_get_exit_status(process);
+    if (!status) return;
+    Editor *e = g_object_get_data(G_OBJECT(parent), "editor");
+    if (status == 127)
+        error_message(e, "No terminal found. Install xdg-terminal-exec or set TERMINAL.");
+    else if (status == 126)
+        error_message(e, "The terminal cannot access this folder.");
+    else if (g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS))
+        error_message(e, "Could not open the host terminal. Check the Flatpak permissions.");
+    else
+        error_message(e, "Could not start the terminal.");
+}
+
+static void open_terminal(Document *doc) {
+    gboolean sandboxed = g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS);
+    g_autofree char *dir = terminal_directory(doc->file, sandboxed);
+    if (!dir) return;
+    if (sandboxed) {
+        g_autoptr(GKeyFile) info = g_key_file_new();
+        g_key_file_load_from_file(info, "/.flatpak-info", G_KEY_FILE_NONE, NULL);
+        g_autofree char *access = g_key_file_get_string(info, "Session Bus Policy",
+                                                       "org.freedesktop.Flatpak", NULL);
+        if (g_strcmp0(access, "talk") && g_strcmp0(access, "own")) {
+            error_message(doc->owner, "Opening a terminal requires permission to run host commands. "
+                          "To allow this, run the following command and restart Coconut:\n\n"
+                          "flatpak override --user --talk-name=org.freedesktop.Flatpak " COCONUT_APP_ID);
+            return;
+        }
+    }
+    // Keep the path out of shell syntax. Resolve programs in the host's PATH.
+    const char *script =
+        "cd \"$1\" || exit 126\n"
+        "for term in xdg-terminal \"$TERMINAL\" xdg-terminal-exec x-terminal-emulator foot kitty "
+        "alacritty ghostty ptyxis kgx gnome-terminal konsole xfce4-terminal xterm; do\n"
+        "  [ -n \"$term\" ] && command -v \"$term\" >/dev/null 2>&1 || continue\n"
+        "  exec \"$term\"\n"
+        "done\n"
+        "exit 127";
+    const char *argv[] = {"flatpak-spawn", "--host", "/bin/sh", "-c", script, "coconut", dir, NULL};
+    g_autoptr(GError) error = NULL;
+    g_autoptr(GSubprocess) process = g_subprocess_newv(argv + (sandboxed ? 0 : 2),
+                                                       G_SUBPROCESS_FLAGS_NONE, &error);
+    if (!process) return error_message(doc->owner, error->message);
+    GWeakRef *ref = g_new(GWeakRef, 1);
+    g_weak_ref_init(ref, doc->owner->window);
+    g_subprocess_wait_async(process, NULL, terminal_finished, ref);
 }
 
 static void reveal_column(Document *doc) {
@@ -421,6 +527,9 @@ static void init_dashboard_style(void) {
         "headerbar.coconut-bar popover button:disabled { opacity: 0.45; }"
         "headerbar.coconut-bar button:hover, headerbar.coconut-bar button:checked {"
         "  background: alpha(currentColor, 0.12); }"
+        ".read-only-banner { padding: 5px 8px; font-weight: bold; }"
+        ".coconut-light .read-only-banner { background: #fff0c2; color: #704600; }"
+        ".coconut-dark .read-only-banner { background: #493918; color: #ffe198; }"
         ".coconut-dark .dashboard { background: #161d26; color: #f0f5fa; }"
         "headerbar.coconut-bar menubutton.file-title > button { background: alpha(currentColor, 0.055);"
         "  border: 1px solid alpha(currentColor, 0.13); border-radius: 7px;"
@@ -653,6 +762,7 @@ static void narrow(Document *doc) { resize_column(doc, -80); }
 static void widen(Document *doc) { resize_column(doc, 80); }
 
 static void free_doc(Document *doc) {
+    g_clear_object(&doc->permissions);
     g_clear_object(&doc->file);
     g_free(doc->etag);
     g_free(doc);
@@ -789,6 +899,7 @@ static const FileAction actions[] = {
     {"Save", "Ctrl+S", save},
     {"Save As…", "Ctrl+Shift+S", save_as},
     {"Show Folder", "Ctrl+Shift+L", show_folder},
+    {"Open terminal", "", open_terminal},
     {"Open With…", "Ctrl+Shift+O", open_with},
     {"☆ Add to favourites", "Ctrl+D", toggle_star},
     {"− Narrow column", "Ctrl+−", narrow},
@@ -925,9 +1036,11 @@ static void shortcuts(Editor *e) {
     gtk_box_append(GTK_BOX(box), action_row("Scroll columns left / right", "Alt+PageUp / Alt+PageDown"));
     gtk_box_append(GTK_BOX(box), action_row("Switch columns", "Ctrl+PageUp / PageDown"));
     gtk_box_append(GTK_BOX(box), action_row("Move column", "Ctrl+Shift+PageUp / PageDown"));
-    for (guint i = 0; i < G_N_ELEMENTS(actions); i++)
+    for (guint i = 0; i < G_N_ELEMENTS(actions); i++) {
+        if (!*actions[i].shortcut) continue;
         gtk_box_append(GTK_BOX(box), action_row(actions[i].run == toggle_star ?
             "Toggle favourite" : actions[i].label, actions[i].shortcut));
+    }
     gtk_box_append(GTK_BOX(box), action_row("Keyboard Shortcuts", "F1"));
     gtk_box_append(GTK_BOX(box), gtk_label_new("Markdown / Org"));
     gtk_box_append(GTK_BOX(box), action_row("Fold or unfold heading", "Tab"));
@@ -950,13 +1063,15 @@ static void file_actions(GtkPopover *popup, Document *doc) {
     activate_title(doc);
     reveal_column(doc);
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    g_autofree char *dir = terminal_directory(doc->file, g_file_test("/.flatpak-info", G_FILE_TEST_EXISTS));
     for (guint i = 0; i < G_N_ELEMENTS(actions); i++) {
         const FileAction *a = &actions[i];
         const char *label = a->run == toggle_star && favourite(doc)
             ? "★ Remove from favourites" : a->label;
         GtkWidget *b = gtk_button_new();
         gtk_button_set_child(GTK_BUTTON(b), action_row(label, a->shortcut));
-        if ((e->docs->len == 1 && (a->run == narrow || a->run == widen)) ||
+        if ((a->run == open_terminal && !dir) ||
+            (e->docs->len == 1 && (a->run == narrow || a->run == widen)) ||
             (!doc->file && (a->run == toggle_star || a->run == open_with || a->run == show_folder)))
             gtk_widget_set_sensitive(b, FALSE);
         g_signal_connect(b, "clicked", G_CALLBACK(run_action), (gpointer)a);
@@ -1084,6 +1199,10 @@ static void load_document(Editor *e, GFile *file, gboolean allow_mount) {
     gtk_widget_set_vexpand(pane, TRUE);
     doc->view = gtk_source_view_new();
     multiple_attach(GTK_TEXT_VIEW(doc->view), GTK_BOX(body));
+    doc->read_only = gtk_label_new("Read-only file · Save As… to keep changes");
+    gtk_widget_add_css_class(doc->read_only, "read-only-banner");
+    gtk_label_set_wrap(GTK_LABEL(doc->read_only), TRUE);
+    gtk_box_append(GTK_BOX(body), doc->read_only);
     doc->content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
     gtk_box_append(GTK_BOX(body), doc->content);
     gtk_widget_set_hexpand(pane, TRUE);
