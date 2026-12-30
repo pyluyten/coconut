@@ -10,8 +10,8 @@ $(error Missing release version in $(METAINFO))
 endif
 VERSION_FLAG = -DCOCONUT_VERSION='"$(VERSION)"'
 
-coconut: coconut.c markup.c markup.h multiple.c multiple.h $(METAINFO) Makefile
-	$(CC) $(CPPFLAGS) $(VERSION_FLAG) $(CFLAGS) $< markup.c multiple.c -o $@ $(GTK)
+coconut: coconut.c markup.c markup.h multiple.c multiple.h history.c history.h $(METAINFO) Makefile
+	$(CC) $(CPPFLAGS) $(VERSION_FLAG) $(CFLAGS) $< markup.c multiple.c history.c -o $@ $(GTK)
 
 install: coconut
 	install -Dm644 -t "$(DESTDIR)$(PREFIX)/share/coconut/language-specs" assets/language-specs/*.lang
@@ -26,7 +26,7 @@ clean:
 
 .PHONY: check
 check:
-	$(CC) $(CPPFLAGS) $(VERSION_FLAG) $(CFLAGS) test.c markup.c multiple.c -o coconut-test $(GTK)
+	$(CC) $(CPPFLAGS) $(VERSION_FLAG) $(CFLAGS) test.c markup.c multiple.c history.c -o coconut-test $(GTK)
 	G_DEBUG=fatal-criticals ./coconut-test
 	rm -f coconut-test
 
@@ -55,6 +55,7 @@ flatpak:
 .PHONY: release
 release: flatpak
 	tar -czf "$(ARCHIVE)" -C dist/build/files bin/coconut share/coconut \
-		share/applications share/icons share/metainfo share/licenses/$(FLATPAK_ID)/LICENSE
+		share/applications share/icons share/metainfo share/licenses/$(FLATPAK_ID)/LICENSE \
+		libexec/coconut/git share/licenses/git
 	cd dist && sha256sum "$(notdir $(FLATPAK_BUNDLE))" "$(notdir $(ARCHIVE))" > SHA256SUMS
 	cd dist && sha256sum --check SHA256SUMS

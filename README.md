@@ -1,6 +1,6 @@
 # Coconut
 
-Coconut is a lightweight Linux text editor built with C, GTK 4 and GtkSourceView 5. Its main purpose is editing configuration files, or markdown / org-mode files like README.md. Coconut has theme, multi-cursor, multi-columns, tables edition.
+Coconut is a lightweight Linux text editor built with C, GTK 4 and GtkSourceView 5. Its main purpose is editing configuration files, or markdown / org-mode files like README.md. Coconut has theme, multi-cursor, multi-columns, tables edition, git history.
 
 [Download a release](https://github.com/pyluyten/coconut/releases) · [Changelog](CHANGELOG.md) · [Packaging and releases](docs/releases.md)
 
@@ -106,11 +106,12 @@ See the [permission rationale](docs/releases.md#permissions) for the full list.
 ## Build from source
 
 Install Make, a C compiler, pkg-config, GTK 4.10 or later and GtkSourceView 5
-development files. Run `make` and `./coconut`. Run `make check` in a graphical
+development files. Native builds need Git on PATH for history and the test suite.
+The Flatpak includes its own Git executable. Run `make` and `./coconut`. Run `make check` in a graphical
 session. On NixOS you can use the following shell.
 
 ```sh
-nix-shell -p pkg-config gtk4 gtksourceview5
+nix-shell -p pkg-config gtk4 gtksourceview5 git
 make
 make check
 ```

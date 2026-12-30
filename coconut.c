@@ -1,3 +1,4 @@
+#include "history.h"
 #include "markup.h"
 #include "multiple.h"
 
@@ -895,10 +896,13 @@ typedef struct {
     void (*run)(Document *);
 } FileAction;
 
+static void open_history(Document *doc);
+
 static const FileAction actions[] = {
     {"Save", "Ctrl+S", save},
     {"Save As…", "Ctrl+Shift+S", save_as},
     {"Show Folder", "Ctrl+Shift+L", show_folder},
+    {"History", "", open_history},
     {"Open terminal", "", open_terminal},
     {"Open With…", "Ctrl+Shift+O", open_with},
     {"☆ Add to favourites", "Ctrl+D", toggle_star},
@@ -937,6 +941,12 @@ static GtkWidget *panel(Editor *e, const char *name) {
         gtk_keyval_trigger_new(GDK_KEY_Escape, 0), gtk_named_action_new("window.close")));
     gtk_widget_add_controller(GTK_WIDGET(dialog), GTK_EVENT_CONTROLLER(esc));
     return box;
+}
+
+static void open_history(Document *doc) {
+    g_autofree char *name = name_of(doc);
+    g_autofree char *title = g_strdup_printf("History — %s", name);
+    history_show(panel(doc->owner, title), GTK_TEXT_VIEW(doc->view), doc->file);
 }
 
 static void theme_changed(GtkToggleButton *button, Editor *e) {
@@ -1069,8 +1079,9 @@ static void file_actions(GtkPopover *popup, Document *doc) {
         const char *label = a->run == toggle_star && favourite(doc)
             ? "★ Remove from favourites" : a->label;
         GtkWidget *b = gtk_button_new();
-        gtk_button_set_child(GTK_BUTTON(b), action_row(label, a->shortcut));
-        if ((a->run == open_terminal && !dir) ||
+        gtk_button_set_child(GTK_BUTTON(b), action_row(label, a->run == open_history ? "Git" : a->shortcut));
+        if ((a->run == open_history && !history_available(doc->file)) ||
+            (a->run == open_terminal && !dir) ||
             (e->docs->len == 1 && (a->run == narrow || a->run == widen)) ||
             (!doc->file && (a->run == toggle_star || a->run == open_with || a->run == show_folder)))
             gtk_widget_set_sensitive(b, FALSE);

@@ -17,6 +17,10 @@ modules:
     buildsystem: simple
     build-commands:
       - make CPPFLAGS=-DCOCONUT_FLATPAK PREFIX=/app install
+      # The platform omits Git. History uses only built-in local commands.
+      - install -Dm755 /usr/bin/git /app/libexec/coconut/git
+      - mkdir -p /app/share/licenses
+      - cp -r /usr/share/licenses/freedesktop-sdk/git /app/share/licenses/git
       - sed -i 's/^Icon=.*/Icon=io.github.pyluyten.Coconut/' /app/share/applications/coconut.desktop
       - |
         for size in 128 256 512; do
@@ -31,6 +35,10 @@ modules:
         path: Makefile
       - type: file
         path: coconut.c
+      - type: file
+        path: history.c
+      - type: file
+        path: history.h
       - type: file
         path: markup.c
       - type: file

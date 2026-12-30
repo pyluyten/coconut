@@ -2,6 +2,10 @@
 
 ## Build and verify
 
+Both packages include the GNOME SDK Git executable under `libexec/coconut/`
+and its licenses under `share/licenses/git/`. History uses Git's built-in
+commands inside the sandbox and requires no host command permission.
+
 Use the [Flatpak build prerequisites](../README.md#build-a-flatpak-bundle)
 and install GNU tar, gzip and sha256sum. From the repository root, run
 `make release`. On NixOS use the following command.

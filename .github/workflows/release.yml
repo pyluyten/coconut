@@ -33,6 +33,8 @@ jobs:
           tar -xzf "dist/coconut-$version-linux-x86_64.tar.gz" -C "$unpacked"
           test -f "$unpacked/share/coconut/language-specs/orgmode.lang"
           test -f "$unpacked/share/coconut/language-specs/kdl.lang"
+          test -f "$unpacked/share/licenses/git/COPYING"
+          flatpak run --filesystem="$unpacked:ro" --command="$unpacked/libexec/coconut/git" org.gnome.Platform//51 --version
           flatpak run --filesystem="$unpacked:ro" --command="$unpacked/bin/coconut" \
             org.gnome.Platform//51 --version | grep -Fx "Coconut $version"
       - name: Publish tagged release

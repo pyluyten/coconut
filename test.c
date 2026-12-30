@@ -23,11 +23,11 @@ static GtkWidget *find_button(GtkWidget *widget, const char *label) {
     return NULL;
 }
 
-static void respond(const char *label) {
+static void respond_for(GtkWindow *parent, const char *label) {
     GListModel *windows = gtk_window_get_toplevels();
     for (guint i = 0; i < g_list_model_get_n_items(windows); i++) {
         g_autoptr(GtkWindow) dialog = g_list_model_get_item(windows, i);
-        if (gtk_window_get_transient_for(dialog) != e->window) continue;
+        if (gtk_window_get_transient_for(dialog) != parent) continue;
         GtkWidget *b = find_button(GTK_WIDGET(dialog), label);
         if (!b) continue;
         g_signal_emit_by_name(b, "clicked");
@@ -37,6 +37,10 @@ static void respond(const char *label) {
         return;
     }
     g_error("Missing dialog action: %s", label);
+}
+
+static void respond(const char *label) {
+    respond_for(e->window, label);
 }
 
 static void shortcut(guint key, gboolean shift) {
@@ -308,6 +312,75 @@ static void check_appearance(GtkApplication *app, Document *first, Document *sec
     gtk_settings_reset_property(settings, "gtk-interface-color-scheme");
 #endif
     gtk_window_destroy(other->window);
+}
+
+static GtkWidget *history_widget(GtkWidget *widget, GType type) {
+    if (G_TYPE_CHECK_INSTANCE_TYPE(widget, type)) return widget;
+    for (GtkWidget *child = gtk_widget_get_first_child(widget); child;
+         child = gtk_widget_get_next_sibling(child)) {
+        GtkWidget *result = history_widget(child, type);
+        if (result) return result;
+    }
+    return NULL;
+}
+
+static void check_history(GtkApplication *app) {
+    g_autofree char *dir = g_dir_make_tmp("coconut-git-XXXXXX", NULL);
+    g_autofree char *path = g_build_filename(dir, "nested", "new [1].md", NULL);
+    g_autoptr(GFile) file = g_file_new_for_path(path);
+    g_assert_false(history_available(file));
+    g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE);
+    g_subprocess_launcher_set_cwd(launcher, dir);
+    g_subprocess_launcher_setenv(launcher, "GIT_CONFIG_GLOBAL", "/dev/null", TRUE);
+    g_subprocess_launcher_unsetenv(launcher, "GIT_DIR");
+    g_subprocess_launcher_unsetenv(launcher, "GIT_WORK_TREE");
+    g_autoptr(GSubprocess) setup = g_subprocess_launcher_spawn(launcher, NULL, "sh", "-ec",
+        "git init -q; git config user.name Example; git config user.email test@example.org; "
+        "mkdir nested; printf 'été\\n' > original.md; git add original.md; git commit -qm First; "
+        "git mv original.md 'nested/new [1].md'; git commit -qm Rename; "
+        "echo second > 'nested/new [1].md'; git commit -qam Second; "
+        "echo staged > 'nested/new [1].md'; git add nested; echo working > 'nested/new [1].md'", NULL);
+    g_assert_true(g_subprocess_wait_check(setup, NULL, NULL));
+    g_assert_true(history_available(file));
+    e = new_editor(app);
+    open_file(e, file);
+    GtkTextBuffer *buffer = e->active->buffer;
+    gtk_text_buffer_insert_at_cursor(buffer, "draft ", -1);
+    GtkWidget *box = panel(e, "History");
+    GtkWindow *dialog = GTK_WINDOW(gtk_widget_get_root(box));
+    history_show(box, GTK_TEXT_VIEW(e->active->view), file);
+    GtkWidget *restore = find_button(box, "Restore this version");
+    GtkRange *slider = GTK_RANGE(history_widget(box, GTK_TYPE_SCALE));
+    GtkTextView *view = GTK_TEXT_VIEW(history_widget(box, GTK_SOURCE_TYPE_VIEW));
+    for (int i = 0; i < 300 && !gtk_widget_get_sensitive(restore); i++) pump_events(10);
+    g_assert_true(contains_label(box, "Version 3 of 3"));
+    g_assert_true(contains_label(box, "Example · Second"));
+    GtkTextBuffer *preview = gtk_text_view_get_buffer(view);
+    assert_text(preview, TRUE, "@@ -1 +1 @@\n-été\n+second\n");
+    g_signal_emit_by_name(find_button(box, "Preview"), "clicked");
+    assert_text(preview, TRUE, "second\n");
+    gtk_range_set_value(slider, 2);
+    gtk_range_set_value(slider, 1);
+    g_assert_false(gtk_widget_get_sensitive(restore));
+    for (int i = 0; i < 300 && !gtk_widget_get_sensitive(restore); i++) pump_events(10);
+    assert_text(preview, TRUE, "été\n");
+    g_signal_emit_by_name(restore, "clicked");
+    respond_for(dialog, "Cancel");
+    assert_text(buffer, TRUE, "draft working\n");
+    g_signal_emit_by_name(restore, "clicked");
+    respond_for(dialog, "Restore");
+    assert_text(buffer, TRUE, "été\n");
+    g_assert_true(gtk_text_buffer_get_modified(buffer));
+    gtk_text_buffer_undo(buffer);
+    assert_text(buffer, TRUE, "draft working\n");
+    gtk_window_destroy(e->window);
+    g_autoptr(GSubprocess) check = g_subprocess_launcher_spawn(launcher, NULL, "sh", "-ec",
+        "test \"$(cat 'nested/new [1].md')\" = working; "
+        "test \"$(git show ':nested/new [1].md')\" = staged; "
+        "test \"$(git rev-list --count HEAD)\" = 3", NULL);
+    g_assert_true(g_subprocess_wait_check(check, NULL, NULL));
+    g_autoptr(GSubprocess) cleanup = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, NULL, "rm", "-rf", "--", dir, NULL);
+    g_assert_true(g_subprocess_wait_check(cleanup, NULL, NULL));
 }
 
 int main(void) {
@@ -725,6 +798,7 @@ int main(void) {
     respond("Discard");
     g_assert_null(gtk_application_get_windows(app));
     g_remove(path);
+    check_history(app);
     g_remove(state_path);
     g_rmdir(dir);
 }
